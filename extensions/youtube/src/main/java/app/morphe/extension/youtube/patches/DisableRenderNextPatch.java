@@ -9,6 +9,7 @@ package app.morphe.extension.youtube.patches;
 
 import androidx.annotation.Nullable;
 
+import com.google.android.libraries.elements.converters.properties.ClassPropertiesConverter;
 import com.google.protobuf.MessageLite;
 
 import app.morphe.extension.shared.Logger;
@@ -89,5 +90,26 @@ public final class DisableRenderNextPatch {
         }
 
         return false;
+    }
+
+    /**
+     * Injection point.
+     * <p>
+     * Safeguard for the elements styled with CSS that are still presented with Litho.
+     * Resolving their CSS classes can throw an exception, such as "Align items must have an identifier value",
+     * which crashes the app as it's thrown after the element was disposed.
+     *
+     * @return The resolved style, or null if it cannot be resolved, so the element is presented without
+     *         the style of its CSS classes instead of crashing the app.
+     */
+    @Nullable
+    public static long[] resolveStyle(ClassPropertiesConverter converter,
+                                      String stylesheetId, String themeKey, String classes) {
+        try {
+            return converter.nativeResolveStyle(stylesheetId, themeKey, classes);
+        } catch (RuntimeException ex) {
+            Logger.printDebug(() -> "Could not resolve CSS classes: " + classes, ex);
+            return null;
+        }
     }
 }

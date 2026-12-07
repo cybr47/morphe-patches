@@ -151,3 +151,20 @@ internal object PageFragmentRouteFingerprint : Fingerprint(
         opcode(Opcode.MOVE_RESULT, location = MatchAfterImmediately())
     )
 )
+
+/**
+ * Resolves the CSS classes of an element presented with Litho.
+ * If no style is resolved, the element is presented without it.
+ */
+internal object ClassPropertiesResolveStyleFingerprint : Fingerprint(
+    filters = listOf(
+        methodCall(
+            definingClass = "Lcom/google/android/libraries/elements/converters/properties/ClassPropertiesConverter;",
+            name = "nativeResolveStyle"
+        ),
+        opcode(Opcode.MOVE_RESULT_OBJECT, location = MatchAfterImmediately()),
+        // No style resolved.
+        opcode(Opcode.CMP_LONG, location = MatchAfterWithin(15)),
+        opcode(Opcode.IF_EQZ, location = MatchAfterImmediately())
+    )
+)

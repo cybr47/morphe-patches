@@ -10,8 +10,10 @@ package app.morphe.patches.youtube.misc.litho.rendernext
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.returnEarly
+import app.morphe.patcher.util.smali.ExternalLabel
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
 import app.morphe.patches.youtube.misc.fix.imagegradient.fixImageGradientEdgesPatch
 import app.morphe.patches.youtube.misc.playservice.is_20_29_or_greater
@@ -23,6 +25,7 @@ import app.morphe.patcher.util.getReference
 import app.morphe.util.indexOfFirstInstructionReversed
 import app.morphe.util.insertLiteralOverride
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21t
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
@@ -140,6 +143,31 @@ val disableRenderNextPatch = patch(
                         "const/4 v$register, 0x0"
                     )
                 }
+            }
+        }
+
+        // Safeguard: do not crash if the CSS classes of an element presented with Litho cannot be resolved,
+        // and present the element without their style instead, as when no style is resolved.
+        ClassPropertiesResolveStyleFingerprint.matchOrNull()?.let {
+            it.method.apply {
+                val resolveIndex = it.instructionMatches.first().index
+                val call = getInstruction(resolveIndex)
+                if (call !is FiveRegisterInstruction || call.registerCount != 4) return@let
+                val resultRegister = getInstruction<OneRegisterInstruction>(resolveIndex + 1).registerA
+                val noStyle = getInstruction<BuilderInstruction21t>(it.instructionMatches.last().index)
+
+                addInstructions(
+                    resolveIndex + 2,
+                    "if-eqz v$resultRegister, :no_style",
+                    ExternalLabel("no_style", noStyle.target.location.instruction!!)
+                )
+                replaceInstruction(
+                    resolveIndex,
+                    "invoke-static { v${call.registerC}, v${call.registerD}, v${call.registerE}, v${call.registerF} }, " +
+                            "$EXTENSION_CLASS->resolveStyle(" +
+                            "Lcom/google/android/libraries/elements/converters/properties/ClassPropertiesConverter;" +
+                            "Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)[J"
+                )
             }
         }
 
