@@ -49,6 +49,10 @@ val disableRenderNextPatch = patch(
     )
 
     execute {
+        // TEST BUILD: keep RenderNext as the stock app does on 21.49+, to check if disabling it
+        // is what makes Litho present elements styled with CSS it cannot style.
+        if (is_21_49_or_greater) return@execute
+
         // Do not provide ElementsServices to the section list, required to convert Litho components.
         // The flag is inlined in 21.30+, so it's overridden only where the section list uses it.
         // 21.49+ never provides ElementsServices to the section list.
