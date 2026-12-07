@@ -9,20 +9,13 @@ package app.morphe.extension.youtube.patches;
 
 import androidx.annotation.Nullable;
 
+import com.google.protobuf.MessageLite;
+
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.patches.components.ByteArrayFilterGroup;
 
 @SuppressWarnings("unused")
 public final class DisableRenderNextPatch {
-
-    /**
-     * Protobuf key of the StyleSheet extension (484616221) of the element properties,
-     * the stylesheet the CSS classes of the element are resolved with.
-     */
-    private static final ByteArrayFilterGroup STYLE_SHEET = new ByteArrayFilterGroup(
-            null,
-            new byte[]{(byte) 0xEA, (byte) 0x81, (byte) 0xD5, (byte) 0xB8, 0x0E}
-    );
 
     /**
      * Protobuf key of the ClassProperties extension (503223997) of the element properties,
@@ -36,11 +29,23 @@ public final class DisableRenderNextPatch {
     private static final byte[] EMPTY_ELEMENT = new byte[0];
 
     /**
+     * Litho cannot style the elements styled with CSS: resolving their CSS classes throws an exception,
+     * such as "Align items must have an identifier value" or "Invalid CSSValue type `variable_ref`",
+     * or crashes the app natively.
+     * <p>
+     * An element is styled with CSS if it declares CSS classes. The stylesheet the classes are resolved with
+     * is not always declared by the element itself, such as when the classes use CSS variables
+     * of a stylesheet sent with another element, so the stylesheet is not required.
+     */
+    private static boolean isStyledWithCss(byte[] element) {
+        return CLASS_PROPERTIES.check(element).isFiltered();
+    }
+
+    /**
      * Injection point.
      * <p>
-     * Litho cannot style the elements styled with CSS: resolving their CSS classes throws an exception,
-     * such as "Align items must have an identifier value", or crashes the app natively.
-     * The stock app presents them with RenderNext, when the server enables it for the element.
+     * The stock app presents the elements styled with CSS with RenderNext, when the server enables it
+     * with the enable_rendernext field of the element.
      *
      * @return The element, if it's styled with CSS, so the RenderNext enablement check reads it.
      *         Otherwise an empty element, so the element is not RenderNext and is presented with Litho.
@@ -51,11 +56,38 @@ public final class DisableRenderNextPatch {
             return null;
         }
 
-        if (STYLE_SHEET.check(element).isFiltered() && CLASS_PROPERTIES.check(element).isFiltered()) {
+        if (isStyledWithCss(element)) {
             Logger.printDebug(() -> "Element styled with CSS, RenderNext enablement check is kept");
             return element;
         }
 
         return EMPTY_ELEMENT;
+    }
+
+    /**
+     * Injection point.
+     * <p>
+     * The server can also enable RenderNext with the RenderNext field of the element config,
+     * instead of the enable_rendernext field of the element. It's kept for the elements styled with CSS.
+     *
+     * @param enabled The RenderNext field of the element config.
+     * @param element The element the config belongs to.
+     * @return If the element is presented with RenderNext.
+     */
+    public static boolean isRenderNextConfigEnabled(boolean enabled, @Nullable Object element) {
+        if (!enabled) {
+            return false;
+        }
+
+        try {
+            if (element instanceof MessageLite message && isStyledWithCss(message.toByteArray())) {
+                Logger.printDebug(() -> "Element styled with CSS, RenderNext config is kept");
+                return true;
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "isRenderNextConfigEnabled failure", ex);
+        }
+
+        return false;
     }
 }

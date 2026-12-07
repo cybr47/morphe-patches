@@ -19,16 +19,21 @@ import app.morphe.patches.youtube.misc.playservice.is_21_30_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_35_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_49_or_greater
 import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
+import app.morphe.patcher.util.getReference
+import app.morphe.util.indexOfFirstInstructionReversed
 import app.morphe.util.insertLiteralOverride
+import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/youtube/patches/DisableRenderNextPatch;"
 
 /**
  * RenderNext (ElementsView) is a Google UI library alternative to Litho, enabled by some A/B tests.
  * Items rendered with it are not seen by the Litho filters and hooks, so it's disabled,
- * except for the elements styled with CSS that Litho cannot style.
+ * except for the elements styled with CSS that Litho cannot style, if the server enables it for them.
  */
 val disableRenderNextPatch = patch(
     description = "Disables RenderNext, so the app is rendered with Litho.",
@@ -89,15 +94,52 @@ val disableRenderNextPatch = patch(
         }
 
         // Every read of the config field decides if an element is RenderNext.
+        // The config field is kept for the elements styled with CSS, as the server can enable RenderNext
+        // with it instead of the enable_rendernext field of the element. The element is the object
+        // the config is read from.
+        val configType = RenderNextConfigFieldFingerprint.instructionMatches.first().fieldReference!!.definingClass
+
         RenderNextConfigFieldReadFingerprint.matchAll().forEach {
             it.method.apply {
                 val index = it.instructionMatches.first().index
-                val register = getInstruction<TwoRegisterInstruction>(index).registerA
+                val instruction = getInstruction<TwoRegisterInstruction>(index)
+                val register = instruction.registerA
+                val configRegister = instruction.registerB
 
-                addInstruction(
-                    index + 1,
-                    "const/4 v$register, 0x0"
-                )
+                val configReadIndex = indexOfFirstInstructionReversed(index) {
+                    opcode == Opcode.IGET_OBJECT &&
+                            getReference<FieldReference>()?.type == configType &&
+                            (this as TwoRegisterInstruction).registerA == configRegister
+                }
+                val elementRegister = if (configReadIndex >= 0) {
+                    getInstruction<TwoRegisterInstruction>(configReadIndex).registerB
+                } else {
+                    -1
+                }
+
+                // The element register must still hold the element at the config field read.
+                val elementRegisterKept = elementRegister >= 0 && elementRegister != configRegister &&
+                        (configReadIndex + 1 until index).none { i ->
+                            val writes = getInstruction(i)
+                            writes is OneRegisterInstruction && writes.opcode.setsRegister() &&
+                                    (writes.registerA == elementRegister || writes.opcode.setsWideRegister() &&
+                                            writes.registerA + 1 == elementRegister)
+                        }
+
+                if (elementRegisterKept && register < 16 && elementRegister < 16) {
+                    addInstructions(
+                        index + 1,
+                        """
+                            invoke-static { v$register, v$elementRegister }, $EXTENSION_CLASS->isRenderNextConfigEnabled(ZLjava/lang/Object;)Z
+                            move-result v$register
+                        """
+                    )
+                } else {
+                    addInstruction(
+                        index + 1,
+                        "const/4 v$register, 0x0"
+                    )
+                }
             }
         }
 
