@@ -18,6 +18,7 @@ import app.morphe.patcher.opcode
 import app.morphe.patcher.string
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 
 private const val RenderNextFlagLiteral = 45661418L
 
@@ -110,6 +111,60 @@ internal object RenderNextConfigFieldReadFingerprint : Fingerprint(
         fieldAccess(
             opcode = Opcode.IGET_BOOLEAN,
             reference = { RenderNextConfigFieldFingerprint.instructionMatches.first().fieldReference }
+        )
+    )
+)
+
+/** Finds the element from which a presenter reads its RenderNext config. */
+internal fun renderNextConfigOwnerFingerprint(configFlag: FieldReference) = Fingerprint(
+    filters = listOf(
+        fieldAccess(opcode = Opcode.IGET_OBJECT, type = configFlag.definingClass),
+        opcode(Opcode.IF_NEZ, location = MatchAfterImmediately()),
+        fieldAccess(
+            opcode = Opcode.SGET_OBJECT,
+            type = configFlag.definingClass,
+            location = MatchAfterImmediately()
+        ),
+        fieldAccess(
+            opcode = Opcode.IGET_BOOLEAN,
+            reference = { configFlag },
+            location = MatchAfterImmediately()
+        )
+    )
+)
+
+internal object LithoListItemClassFingerprint : Fingerprint(
+    definingClass = "Lapp/morphe/extension/shared/patches/components/LithoFilterPatch;",
+    name = "getLithoListItemClass",
+    parameters = emptyList(),
+    returnType = "Ljava/lang/Class;"
+)
+
+/** Converts a parsed Elements container to a Litho component. */
+internal object LithoMaterializationFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    parameters = listOf("L", "L", "L", "L", "L"),
+    returnType = "L",
+    filters = listOf(
+        string("Elements.toComponent:eml="),
+        string(":rooteml=")
+    )
+)
+
+/** Reads the bytes of the parsed container using its interface. */
+internal fun lithoMaterializationBytesFingerprint(containerType: String) = Fingerprint(
+    parameters = listOf(containerType),
+    returnType = "Ljava/nio/ByteBuffer;",
+    filters = listOf(
+        methodCall(
+            opcode = Opcode.INVOKE_INTERFACE,
+            definingClass = containerType,
+            parameters = emptyList(),
+            returnType = "[B"
+        ),
+        methodCall(
+            smali = "Ljava/nio/ByteBuffer;->wrap([B)Ljava/nio/ByteBuffer;",
+            location = MatchAfterWithin(3)
         )
     )
 )

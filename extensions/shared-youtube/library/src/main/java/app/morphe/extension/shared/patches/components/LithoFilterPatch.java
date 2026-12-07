@@ -293,6 +293,39 @@ public final class LithoFilterPatch {
         }
     }
 
+    /** Filled in by the RenderNext patch on YouTube 21.49+. */
+    @Nullable
+    private static Class<?> getLithoListItemClass() {
+        return null;
+    }
+
+    private static boolean canRemoveListItem(Object item) {
+        Class<?> lithoClass = getLithoListItemClass();
+        // RenderNext extends the Litho presenter, so use an exact class comparison.
+        return lithoClass == null || item.getClass() == lithoClass;
+    }
+
+    private static boolean hasOnlyNonLithoListItems(ContextInterface contextInterface) {
+        List<?> decorators = contextInterface.patch_getCommandEventDataDecorators();
+        if (decorators == null) {
+            return false;
+        }
+
+        boolean hasListItem = false;
+        for (Object decorator : decorators) {
+            if (decorator instanceof ListItemDecoratorInterface listItemDecorator) {
+                Object item = listItemDecorator.patch_getListItem();
+                if (item != null) {
+                    if (canRemoveListItem(item)) {
+                        return false;
+                    }
+                    hasListItem = true;
+                }
+            }
+        }
+        return hasListItem;
+    }
+
     /**
      * Injection point.
      *
@@ -304,6 +337,11 @@ public final class LithoFilterPatch {
             String identifier = contextInterface.patch_getIdentifier();
             StringBuilder pathBuilder = contextInterface.patch_getPathBuilder();
             if (Utils.isEmpty(identifier) || Utils.isEmpty(pathBuilder)) {
+                return false;
+            }
+            // A RenderNext presenter can appear in the context of a Litho component. Leave it
+            // alone when the context has no list item that the Litho filter can safely replace.
+            if (getLithoListItemClass() != null && hasOnlyNonLithoListItems(contextInterface)) {
                 return false;
             }
 
@@ -399,7 +437,7 @@ public final class LithoFilterPatch {
             for (Object decorator : decorators) {
                 if (decorator instanceof ListItemDecoratorInterface listItemDecorator) {
                     Object item = listItemDecorator.patch_getListItem();
-                    if (item != null) {
+                    if (item != null && canRemoveListItem(item)) {
                         setListItemFiltered(item);
                         removeListItem(item);
                     }
@@ -420,7 +458,7 @@ public final class LithoFilterPatch {
      */
     public static void removeHiddenElementListItem(Object item, @Nullable byte[] element) {
         try {
-            if (element != null && element.length == 0) {
+            if (element != null && element.length == 0 && canRemoveListItem(item)) {
                 setListItemFiltered(item);
                 removeListItem(item);
             }

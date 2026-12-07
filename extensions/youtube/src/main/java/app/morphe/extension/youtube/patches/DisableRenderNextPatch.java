@@ -9,6 +9,8 @@ package app.morphe.extension.youtube.patches;
 
 import androidx.annotation.Nullable;
 
+import com.google.protobuf.MessageLite;
+
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.patches.components.ByteArrayFilterGroup;
 
@@ -33,7 +35,16 @@ public final class DisableRenderNextPatch {
             new byte[]{(byte) 0xEA, (byte) 0xEB, (byte) 0xD2, (byte) 0xFF, 0x0E}
     );
 
+    private static final ByteArrayFilterGroup PURE_CSS_TEMPLATE = new ByteArrayFilterGroup(
+            null, "lockup_pure_css.eml"
+    );
+
     private static final byte[] EMPTY_ELEMENT = new byte[0];
+
+    private static boolean needsRenderNext(byte[] element) {
+        // The response can supply the stylesheet or the template's classes separately.
+        return CLASS_PROPERTIES.check(element).isFiltered() || PURE_CSS_TEMPLATE.check(element).isFiltered();
+    }
 
     /**
      * Injection point.
@@ -57,5 +68,38 @@ public final class DisableRenderNextPatch {
         }
 
         return EMPTY_ELEMENT;
+    }
+
+    /** Injection point for the RenderNext proto check on YouTube 21.49+. */
+    @Nullable
+    public static byte[] getCssRenderNextCheckElement(@Nullable byte[] element) {
+        return element == null || needsRenderNext(element) ? element : EMPTY_ELEMENT;
+    }
+
+    /** Injection point for the RenderNext config flag on YouTube 21.49+. */
+    public static boolean isRenderNextConfigEnabled(boolean enabled, @Nullable Object renderer) {
+        if (!enabled) {
+            return false;
+        }
+
+        try {
+            if (renderer instanceof MessageLite message) {
+                return needsRenderNext(message.toByteArray());
+            }
+        } catch (Exception ex) {
+            Logger.printException(() -> "isRenderNextConfigEnabled failure", ex);
+        }
+
+        // An unknown renderer may contain a CSS element. Keep YouTube's decision.
+        return true;
+    }
+
+    /** Injection point immediately before a parsed element goes through Litho conversion. */
+    public static boolean shouldReturnEmptyLithoComponent(@Nullable byte[] element) {
+        if (element != null && needsRenderNext(element)) {
+            Logger.printDebug(() -> "Returning an empty component for a CSS element before Litho conversion");
+            return true;
+        }
+        return false;
     }
 }
