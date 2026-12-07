@@ -177,7 +177,9 @@ val disableRenderNextPatch = patch(
             RenderNextTemplateCheckFingerprint.method.returnEarly(false)
         }
 
-        if (is_21_35_or_greater) {
+        // 21.49+ Home page elements are styled with CSS, such as the lockup_pure_css video cards.
+        // Litho cannot style them and crashes natively, so the Home keeps the page fragment there.
+        if (is_21_35_or_greater && !is_21_49_or_greater) {
             // Do not open the Home with the page fragment, which renders the whole page with RenderNext
             // if the server sends it as an element. The Home is opened with the browse fragment instead.
             PageFragmentRouteFingerprint.let {
