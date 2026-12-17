@@ -9,6 +9,7 @@
 
 package app.morphe.patches.youtube.layout.captions
 
+import app.morphe.patcher.Match
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
@@ -16,6 +17,7 @@ import app.morphe.patcher.extensions.InstructionExtensions.removeInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.patch.validate
 import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import app.morphe.patcher.util.p0Register
 import app.morphe.patcher.util.addPatchInterface
@@ -23,12 +25,11 @@ import app.morphe.patcher.util.proxy.mutableTypes.MutableField.Companion.toMutab
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
 import app.morphe.patcher.util.registersUsed
-import app.morphe.patches.shared.misc.litho.node.hookTreeNodeResult
 import app.morphe.patches.shared.misc.settings.preference.ListPreference
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.youtube.layout.flyout.FeedBottomSheetFlyoutFingerprint
-import app.morphe.patches.youtube.misc.litho.node.treeNodeElementHookPatch
 import app.morphe.patches.youtube.misc.playservice.is_21_15_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_28_or_greater
 import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
 import app.morphe.util.cloneMutable
 import app.morphe.util.findInstructionIndicesReversedOrThrow
@@ -38,6 +39,7 @@ import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.immutable.ImmutableField
@@ -48,6 +50,12 @@ private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/youtube/patches/captions/StableCaptionBlocks;"
 private const val EXTENSION_MENU_CLASS =
     "Lapp/morphe/extension/youtube/patches/captions/CaptionMenu;"
+private const val EXTENSION_POSITION_CLASS =
+    "Lapp/morphe/extension/youtube/patches/captions/CaptionPosition;"
+private const val EXTENSION_VIEWPORT_CLASS =
+    "Lapp/morphe/extension/youtube/patches/captions/CaptionViewportPatch;"
+private const val EXTENSION_VIEWPORT_POLICY =
+    "Lapp/morphe/extension/youtube/patches/captions/CaptionViewportPolicy;"
 private const val EXTENSION_OVERLAY_CLASS =
     "Lapp/morphe/extension/youtube/patches/captions/DualCaptionOverlay;"
 private const val EXTENSION_STATE_CLASS =
@@ -78,7 +86,6 @@ internal val stableCaptionBlocksPatch = patch(
         translatedCaptionPensPatch,
         captionTrackCapturePatch,
         captionWindowMeasurePatch,
-        treeNodeElementHookPatch,
     )
 
     execute {
@@ -110,7 +117,7 @@ internal val stableCaptionBlocksPatch = patch(
         }
 
         // Bilingual captions toggle of the Litho captions bottom sheet.
-        hookTreeNodeResult("$EXTENSION_MENU_CLASS->onCaptionSheet", isLazilyConvertedElement = false)
+        hookNativeCaptionSheet()
 
         FeedBottomSheetFlyoutFingerprint.method.apply {
             findInstructionIndicesReversedOrThrow(Opcode.RETURN_OBJECT).forEach { index ->
@@ -138,7 +145,9 @@ internal val stableCaptionBlocksPatch = patch(
             .instructionMatches.take(5).map { it.fieldReference }
         val visibleSettingsField = settingsFields[3]
         val anchorFields = settingsFields.take(3) + settingsFields[4]
-        check(anchorFields.distinct().size == anchorFields.size)
+        if (validate) {
+            check(anchorFields.distinct().size == anchorFields.size)
+        }
 
         // Recenter generated blocks while retaining publisher-authored cue settings.
         mutableClassDefBy(cueType).apply {
@@ -158,7 +167,7 @@ internal val stableCaptionBlocksPatch = patch(
                 """
             )
 
-            getCaptionAuthoredBackgroundFingerprint(cueType, settingsField.type).let {
+            CaptionAuthoredBackgroundFingerprint.let {
                 val style = it.instructionMatches[2].fieldReference
                 val color = it.instructionMatches[3].fieldReference
                 val opacity = it.instructionMatches[5].fieldReference
@@ -389,36 +398,34 @@ internal val stableCaptionBlocksPatch = patch(
         CaptionWindowMeasureFingerprint.method.let { nativeMeasure ->
             // Keep the same width and height specs for the exceptional retry. The stock
             // body may overwrite its parameter registers, so call it from a small wrapper.
-            val nativeBody = nativeMeasure.cloneMutable(
-                name = "patch_measureNativeCaption",
-                accessFlags = AccessFlags.PRIVATE.value or AccessFlags.FINAL.value,
-            )
-            val wrapper = ImmutableMethod(
-                nativeMeasure.definingClass, nativeMeasure.name, nativeMeasure.parameters,
-                nativeMeasure.returnType, nativeMeasure.accessFlags, nativeMeasure.annotations,
-                nativeMeasure.hiddenApiRestrictions, MutableMethodImplementation(4),
-            ).toMutable().apply {
-                addInstructions(
-                    0,
-                    """
-                        invoke-static { p0, p1 }, Lapp/morphe/extension/youtube/patches/captions/CaptionViewportPatch;->limitWindowWidth(Landroid/view/View;I)I
+            nativeMeasure.wrapCaptionMeasure("patch_measureNativeCaption") { nativeBody ->
+                """
+                        invoke-static { p0, p1 }, $EXTENSION_VIEWPORT_CLASS->limitWindowWidth(Landroid/view/View;I)I
                         move-result p1
-                        invoke-static { p0, p1 }, $EXTENSION_CLASS->prepare(Landroid/view/View;I)V
+                        invoke-static { p0, p1 }, $EXTENSION_CLASS->prepare(Landroid/view/View;I)$EXTENSION_FRAME_CLASS
+                        move-result-object v0
+                        if-eqz v0, :measure
+                        # Complete automatic cues keep the first native measurement unless
+                        # the actual rows demonstrate a correctable wrapping problem.
+                        invoke-direct { p0, p1, p2 }, $nativeBody
+                        invoke-static { p0, p1, v0 }, $EXTENSION_CLASS->reflow(Landroid/view/View;I$EXTENSION_FRAME_CLASS)Z
+                        move-result v0
+                        if-eqz v0, :overlay
+                        :measure
                         invoke-direct { p0, p1, p2 }, $nativeBody
                         invoke-static { p0 }, $EXTENSION_CLASS->restoreAfterLayoutMismatch(Landroid/view/View;)Z
                         move-result v0
                         if-eqz v0, :overlay
                         invoke-direct { p0, p1, p2 }, $nativeBody
                         :overlay
+                        invoke-static { p0, p1 }, $EXTENSION_VIEWPORT_CLASS->retryPublisherWidth(Landroid/view/View;I)I
+                        move-result v0
+                        if-eq v0, p1, :done
+                        invoke-direct { p0, v0, p2 }, $nativeBody
+                        :done
                         invoke-static { p0 }, $EXTENSION_OVERLAY_CLASS->afterMeasure(Landroid/view/View;)V
                         return-void
-                    """
-                )
-            }
-            mutableClassDefBy(nativeMeasure.definingClass).methods.apply {
-                remove(nativeMeasure)
-                add(nativeBody)
-                add(wrapper)
+                """
             }
         }
 
@@ -426,13 +433,14 @@ internal val stableCaptionBlocksPatch = patch(
             findInstructionIndicesReversedOrThrow(Opcode.RETURN_VOID).forEach { index ->
                 addInstruction(
                     index,
-                    "invoke-static/range { p0 .. p0 }, $EXTENSION_OVERLAY_CLASS->afterLayout(Landroid/view/View;)V"
+                    "invoke-static { p0 }, $EXTENSION_OVERLAY_CLASS->afterLayout(Landroid/view/View;)V"
                 )
             }
         }
 
         // Player subclasses can recreate the cue placement.
-        getCaptionOverlayPresenterFingerprint(cueType).method.addInstructions(
+        val basePresenter = CaptionOverlayPresenterFingerprint.method
+        basePresenter.addInstructions(
             0,
             """
                 invoke-static { p1 }, $EXTENSION_CLASS->centerBlocks(Ljava/util/List;)Ljava/util/List;
@@ -440,24 +448,26 @@ internal val stableCaptionBlocksPatch = patch(
             """
         )
 
-        // The overlay can shrink without a new layout of its caption windows,
-        // such as in picture-in-picture while the video is paused.
-        val viewportLayout = getCaptionOverlayLayoutFingerprint(cueType)
+        // Install publisher placement before the ordinary viewport layout hook.
+        val viewportLayout = CaptionOverlayLayoutFingerprint
+        installPublisherPlacement(viewportLayout.instructionMatches[4], basePresenter)
         val dimensions = viewportLayout.instructionMatches.take(4)
         val (xInset, yInset, innerWidth, innerHeight) = dimensions.map { it.methodReference }
-        val (xInsetCall, yInsetCall, widthCall, heightCall) = dimensions.map {
-            it.getInstruction<FiveRegisterInstruction>()
-        }
-        check(xInset == yInset && innerWidth == innerHeight && xInset != innerWidth &&
-                dimensions.all {
-                    it.instruction.opcode == Opcode.INVOKE_VIRTUAL &&
-                        it.getInstruction<FiveRegisterInstruction>().registerCount == 2
-                } &&
-                listOf(xInsetCall, yInsetCall, widthCall, heightCall).all {
-                    it.registerC == xInsetCall.registerC
-                } && xInsetCall.registerD == widthCall.registerD &&
-                yInsetCall.registerD == heightCall.registerD && xInsetCall.registerD != yInsetCall.registerD) {
-            "Caption viewport layout no longer applies matching inset/size calls on both axes"
+        if (validate) {
+            val (xInsetCall, yInsetCall, widthCall, heightCall) = dimensions.map {
+                it.getInstruction<FiveRegisterInstruction>()
+            }
+            check(xInset == yInset && innerWidth == innerHeight && xInset != innerWidth &&
+                    dimensions.all {
+                        it.instruction.opcode == Opcode.INVOKE_VIRTUAL &&
+                            it.getInstruction<FiveRegisterInstruction>().registerCount == 2
+                    } &&
+                    listOf(xInsetCall, yInsetCall, widthCall, heightCall).all {
+                        it.registerC == xInsetCall.registerC
+                    } && xInsetCall.registerD == widthCall.registerD &&
+                    yInsetCall.registerD == heightCall.registerD && xInsetCall.registerD != yInsetCall.registerD) {
+                "Caption viewport layout no longer applies matching inset/size calls on both axes"
+            }
         }
         mutableClassDefBy(viewportLayout.classDef.type).apply {
             listOf("patch_getCaptionSafeInset" to yInset, "patch_getCaptionSafeSize" to innerHeight)
@@ -473,11 +483,12 @@ internal val stableCaptionBlocksPatch = patch(
                     )
                 }
         }
+        // The overlay can shrink without new caption window layouts (for example, paused PiP).
         viewportLayout.method.apply {
             findInstructionIndicesReversedOrThrow(Opcode.RETURN_VOID).forEach { index ->
                 addInstructionsAtControlFlowLabel(
                     index,
-                    "invoke-static/range { p0 .. p0 }, $EXTENSION_OVERLAY_CLASS->afterViewportLayout(Landroid/view/View;)V"
+                    "invoke-static { p0 }, Lapp/morphe/extension/youtube/patches/captions/CaptionPresentation;->afterViewportLayout(Landroid/view/View;)V"
                 )
             }
         }
@@ -514,7 +525,7 @@ internal val stableCaptionBlocksPatch = patch(
                     addInstructions(
                         indexOfFirstInstructionReversedOrThrow(Opcode.RETURN_VOID),
                         """
-                            invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->takeState(Ljava/lang/Object;)$EXTENSION_STATE_CLASS
+                            invoke-static { p0 }, $EXTENSION_CLASS->takeState(Ljava/lang/Object;)$EXTENSION_STATE_CLASS
                             move-result-object v0
                             iput-object v0, p0, $stateField
                         """
@@ -552,15 +563,14 @@ internal val stableCaptionBlocksPatch = patch(
                 hookDarkTextCaptionPair(sampler)
 
                 methods.add(sampler.cloneMutable(name = "patch_getOriginalCaptions"))
+                hookScrubPreview()
 
                 sampler.addInstructions(
                     0,
                     """
-                        # Method uses many registers, and p0 is not a 4-bit register.
-                        move-object/from16 v0, p0
-                        iget-object v0, v0, $stateField
+                        iget-object v0, p0, $stateField
                         if-eqz v0, :original
-                        invoke-static/range { p0 .. p2 }, $EXTENSION_CLASS->present(${EXTENSION_TIMELINE_INTERFACE}J)Ljava/util/List;
+                        invoke-static { p0, p1, p2 }, $EXTENSION_CLASS->present(${EXTENSION_TIMELINE_INTERFACE}J)Ljava/util/List;
                         move-result-object v0
                         return-object v0
                         :original
@@ -572,30 +582,50 @@ internal val stableCaptionBlocksPatch = patch(
     }
 }
 
+/** Only the drag sample is posted to an executor. The other call builds cue ranges. */
+private fun hookScrubPreview() {
+    val preview = CaptionScrubPreviewFingerprint
+    val steps = preview.instructionMatches
+    val sample = steps[0].instruction.registersUsed
+    if (validate) {
+        // The host can wrap the Runnable before execution. Verify the input at its constructor.
+        val task = steps[2].getInstruction<OneRegisterInstruction>().registerA
+        val post = steps[3].instruction.registersUsed
+        check(sample.size == 3 && post.size >= 3 && post[0] == task &&
+                post[2] == steps[1].getInstruction<OneRegisterInstruction>().registerA &&
+                steps[3].methodReference.parameterTypes[1].toString() == "Ljava/lang/Object;") {
+            "Scrub task must receive the sampled cue list"
+        }
+    }
+    preview.method.replaceInstruction(steps[0].index,
+        "invoke-static { v${sample[0]}, v${sample[1]}, v${sample[2]} }, " +
+                "$EXTENSION_CLASS->preview(${EXTENSION_TIMELINE_INTERFACE}J)Ljava/util/List;")
+}
+
 /**
  * Dark text that follows a transparent caption is shown with the text it replaces.
  */
 private fun hookDarkTextCaptionPair(sampler: MutableMethod) {
-    val reads = getCaptionSamplerTextReadsFingerprint(sampler).instructionMatches
-    val windowType = reads[0].fieldReference.definingClass
-    val historyType = reads[2].methodReference.definingClass
+    val reads = CaptionSamplerTextReadsFingerprint.instructionMatches
 
-    validateCaptionHistoryOperands(historyType)
-    val historyRead = reads[0].getInstruction<TwoRegisterInstruction>()
-    val zero = reads[1].getInstruction<OneRegisterInstruction>()
-    val search = reads[2].getInstruction<FiveRegisterInstruction>()
-    val textRead = reads[3].getInstruction<TwoRegisterInstruction>()
-    val first = reads[4].getInstruction<FiveRegisterInstruction>()
-    val second = reads[8].getInstruction<FiveRegisterInstruction>()
-    check(search.registerC == historyRead.registerA && search.registerF == zero.registerA &&
-            textRead.registerB == historyRead.registerA && textRead.registerA == first.registerC &&
-            first.registerC == second.registerC && reads[3].fieldReference ==
-                getCaptionTextHistoryConstructorFingerprint(historyType).instructionMatches[8].fieldReference) {
-        "Caption sampler text reads do not share the selected history"
+    if (validate) {
+        validateCaptionHistoryOperands()
+        val historyRead = reads[0].getInstruction<TwoRegisterInstruction>()
+        val zero = reads[1].getInstruction<OneRegisterInstruction>()
+        val search = reads[2].getInstruction<FiveRegisterInstruction>()
+        val textRead = reads[3].getInstruction<TwoRegisterInstruction>()
+        val first = reads[4].getInstruction<FiveRegisterInstruction>()
+        val second = reads[8].getInstruction<FiveRegisterInstruction>()
+        check(search.registerC == historyRead.registerA && search.registerF == zero.registerA &&
+                textRead.registerB == historyRead.registerA && textRead.registerA == first.registerC &&
+                first.registerC == second.registerC && reads[3].fieldReference ==
+                    CaptionTextHistoryConstructorFingerprint.instructionMatches[8].fieldReference) {
+            "Caption sampler text reads do not share the selected history"
+        }
     }
 
-    getCaptionTextHistoryConstructorFingerprint(historyType).let {
-        mutableClassDefBy(historyType).apply {
+    CaptionTextHistoryConstructorFingerprint.let {
+        it.classDef.apply {
             listOf("patch_getDarkPairStarts", "patch_getDarkPairEnds", "patch_getDarkPairText")
                 .zip(listOf(2, 5, 8)).forEach { (name, index) ->
                     addPatchInterface(EXTENSION_DARK_PAIR_HISTORY_INTERFACE, name, it.instructionMatches[index].fieldReference)
@@ -603,10 +633,10 @@ private fun hookDarkTextCaptionPair(sampler: MutableMethod) {
         }
     }
 
-    getCaptionTimelineWindowConstructorFingerprint(windowType, historyType).method.apply {
-        addInstructionsAtControlFlowLabel(
-            indexOfFirstInstructionReversedOrThrow(Opcode.RETURN_VOID),
-            "invoke-static/range { p1 .. p2 }, $EXTENSION_DARK_PAIR_CLASS->bind(I$EXTENSION_DARK_PAIR_HISTORY_INTERFACE)V"
+    CaptionTimelineWindowConstructorFingerprint.let {
+        it.method.addInstructionsAtControlFlowLabel(
+            it.instructionMatches.last().index,
+            "invoke-static { p1, p2 }, $EXTENSION_DARK_PAIR_CLASS->bind(I$EXTENSION_DARK_PAIR_HISTORY_INTERFACE)V"
         )
     }
 
@@ -630,9 +660,122 @@ private fun hookDarkTextCaptionPair(sampler: MutableMethod) {
     setExtensionIsPatchIncluded(EXTENSION_DARK_PAIR_CLASS)
 }
 
+/** Keep the original measure body intact and preserve incoming specs for any retry. */
+internal fun MutableMethod.wrapCaptionMeasure(bodyName: String, body: (MutableMethod) -> String) {
+    val nativeBody = cloneMutable(
+        name = bodyName,
+        accessFlags = AccessFlags.PRIVATE.value or AccessFlags.FINAL.value,
+    )
+    val wrapper = ImmutableMethod(
+        definingClass, name, parameters, returnType, accessFlags, annotations,
+        hiddenApiRestrictions, MutableMethodImplementation(4),
+    ).toMutable().apply { addInstructions(0, body(nativeBody)) }
+    mutableClassDefBy(definingClass).methods.apply {
+        remove(this@wrapCaptionMeasure)
+        add(nativeBody)
+        add(wrapper)
+    }
+}
+
+/** Publisher cues retain native measurement and layout, with Web's safe-area arguments. */
+private fun installPublisherPlacement(placementCall: Match.InstructionMatch, basePresenter: MethodReference) {
+    // Keep the native q/r functions and change only their per-cue safe-area arguments.
+    val nativePlacement = placementCall.methodReference
+    val presenterClass = mutableClassDefBy(nativePlacement.definingClass)
+    val nativePosition = placementCall.getMethodCalled()
+    if (validate) {
+        check(nativePosition.p0Register > 0) { "Native caption placement has no scratch register" }
+    }
+    nativePosition.addInstructions(0, """
+        invoke-static { p2 }, $EXTENSION_POSITION_CLASS->useWebPublisherPlacement(Ljava/lang/Object;)Z
+        move-result v0
+        if-eqz v0, :original
+        invoke-virtual { p0 }, Landroid/view/View;->getWidth()I
+        move-result p3
+        invoke-static { p3 }, $EXTENSION_VIEWPORT_POLICY->publisherWebSafeSize(I)I
+        move-result p5
+        invoke-static { p3 }, $EXTENSION_VIEWPORT_POLICY->publisherWebInset(I)I
+        move-result p3
+        invoke-virtual { p0 }, Landroid/view/View;->getHeight()I
+        move-result p4
+        invoke-static { p4 }, $EXTENSION_VIEWPORT_POLICY->publisherWebSafeSize(I)I
+        move-result p6
+        invoke-static { p4 }, $EXTENSION_VIEWPORT_POLICY->publisherWebInset(I)I
+        move-result p4
+        :original
+        nop
+    """)
+    // New presenters store left/right reservations; older presenters only store the left one.
+    val reservations = (
+        if (is_21_28_or_greater) CaptionReservationsFingerprint
+        else CaptionReservationsLegacyFingerprint
+    ).instructionMatches
+    presenterClass.addPatchInterface(
+        EXTENSION_VIEWPORT_INTERFACE, "patch_getCaptionLeftReservation", reservations[0].fieldReference
+    )
+    if (is_21_28_or_greater) {
+        presenterClass.addPatchInterface(
+            EXTENSION_VIEWPORT_INTERFACE, "patch_getCaptionRightReservation", reservations[1].fieldReference
+        )
+    } else {
+        presenterClass.addPatchInterface(EXTENSION_VIEWPORT_INTERFACE, "patch_getCaptionRightReservation",
+            "const/4 v0, 0x0\nreturn v0")
+    }
+
+    // Read the actual native user-size field, including when a Watch subclass skips f().
+    val scaleField = CaptionUserScaleFingerprint.instructionMatches.first().fieldReference
+    presenterClass.addPatchInterface(EXTENSION_VIEWPORT_INTERFACE, "patch_getCaptionUserScale",
+        "iget v0, p0, $scaleField\nreturn v0")
+
+    CaptionWindowStyleFingerprint.let {
+        val (fontCall, nextRead) = it.instructionMatches
+        val call = fontCall.getInstruction<FiveRegisterInstruction>()
+        val size = call.registerD
+        if (validate) {
+            val next = nextRead.getInstruction<TwoRegisterInstruction>()
+            check(call.registerC == it.method.p0Register + 1 && size < it.method.p0Register
+                    && next.registerA == size && next.registerB != size) {
+                "Caption font size register is used after the native setter"
+            }
+        }
+        it.method.addInstructionsAtControlFlowLabel(fontCall.index, """
+            invoke-static { p0, p1, v$size }, $EXTENSION_VIEWPORT_CLASS->publisherFontSize(Landroid/view/ViewGroup;Landroid/view/View;F)F
+            move-result v$size
+        """)
+    }
+
+    // Watch caches per-window vertical positions. Match that override separately from the
+    // single-visible-cue rewrite. Experiment reads can live in unrelated configuration classes.
+    val placement = WatchCaptionPlacementFingerprint.method
+    val rewrite = WatchCaptionRewriteFingerprint.method
+    if (validate) {
+        listOf(placement, rewrite).forEach {
+            check(it.p0Register > 0) { "Watch override needs a local register: $it" }
+        }
+    }
+    placement.addInstructions(0, """
+        invoke-static/range { p2 .. p2 }, $EXTENSION_POSITION_CLASS->preservePublisherAnchor(Ljava/lang/Object;)Z
+        move-result v0
+        if-eqz v0, :original
+        invoke-super/range { p0 .. p6 }, $nativePlacement
+        return-void
+        :original
+        nop
+    """)
+    rewrite.addInstructions(0, """
+        invoke-static/range { p1 .. p1 }, $EXTENSION_POSITION_CLASS->preserveSinglePublisherPlacement(Ljava/util/List;)Z
+        move-result v0
+        if-eqz v0, :original
+        invoke-super/range { p0 .. p1 }, $basePresenter
+        return-void
+        :original
+        nop
+    """)
+}
+
 /** The three same-typed lists must retain their constructor argument identity. */
-internal fun validateCaptionHistoryOperands(historyType: String) {
-    val match = getCaptionTextHistoryConstructorFingerprint(historyType)
+internal fun validateCaptionHistoryOperands() {
+    val match = CaptionTextHistoryConstructorFingerprint
     val constructor = match.method
     check(constructor.parameterTypes.take(3) == List(3) { "Ljava/util/List;" }) {
         "Unexpected caption history arguments"

@@ -11,9 +11,6 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.patch
 import app.morphe.patches.music.misc.extension.sharedExtensionPatch
-import app.morphe.patches.music.misc.mediasession.addSetMetadataHook
-import app.morphe.patches.music.misc.mediasession.addSetPlaybackStateHook
-import app.morphe.patches.music.misc.mediasession.mediaSessionHookPatch
 import app.morphe.patches.music.misc.settings.PreferenceScreen
 import app.morphe.patches.music.misc.settings.settingsPatch
 import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
@@ -21,6 +18,9 @@ import app.morphe.patches.music.video.information.musicVideoInformationPatch
 import app.morphe.patches.shared.layout.returnyoutubedislike.EndpointServiceNameFingerprint
 import app.morphe.patches.shared.layout.returnyoutubedislike.LikeEndpointParserFingerprint
 import app.morphe.patches.shared.layout.returnyoutubedislike.RequestParameterCheckFingerprint
+import app.morphe.patches.shared.misc.mediasession.addSetMetadataHook
+import app.morphe.patches.shared.misc.mediasession.addSetPlaybackStateHook
+import app.morphe.patches.shared.misc.mediasession.mediaSessionHookPatch
 import app.morphe.patches.shared.misc.settings.preference.NonInteractivePreference
 import app.morphe.patches.shared.misc.settings.preference.PreferenceCategory
 import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference.Sorting
@@ -30,6 +30,35 @@ import app.morphe.patches.shared.misc.settings.preference.screenInfoPreferenceCa
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/music/patches/scrobbling/ScrobblePatch;"
+private const val SEEK_BAR_PREFERENCE = "app.morphe.extension.shared.settings.preference.SeekBarPreference"
+
+/**
+ * When a track of a scrobbling service is scrobbled: the minimum duration of the track,
+ * and the delay as a share of the track and in seconds.
+ */
+private fun scrobbleTimingPreferences(service: String) = arrayOf(
+    NonInteractivePreference(
+        key = "morphe_music_${service}_min_song_duration",
+        titleKey = "morphe_music_scrobbling_min_song_duration_title",
+        summaryKey = "morphe_music_scrobbling_min_song_duration_summary",
+        tag = SEEK_BAR_PREFERENCE,
+        selectable = true
+    ),
+    NonInteractivePreference(
+        key = "morphe_music_${service}_delay_percent",
+        titleKey = "morphe_music_scrobbling_delay_percent_title",
+        summaryKey = "morphe_music_scrobbling_delay_percent_summary",
+        tag = SEEK_BAR_PREFERENCE,
+        selectable = true
+    ),
+    NonInteractivePreference(
+        key = "morphe_music_${service}_delay_seconds",
+        titleKey = "morphe_music_scrobbling_delay_seconds_title",
+        summaryKey = "morphe_music_scrobbling_delay_seconds_summary",
+        tag = SEEK_BAR_PREFERENCE,
+        selectable = true
+    )
+)
 
 val scrobblingPatch = patch(
     name = "Scrobbling",
@@ -66,27 +95,7 @@ val scrobblingPatch = patch(
                         key = "morphe_music_listenbrainz_now_playing",
                         titleKey = "morphe_music_scrobbling_now_playing_title"
                     ),
-                    NonInteractivePreference(
-                        key = "morphe_music_listenbrainz_min_song_duration",
-                        titleKey = "morphe_music_scrobbling_min_song_duration_title",
-                        summaryKey = "morphe_music_scrobbling_min_song_duration_summary",
-                        tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference",
-                        selectable = true
-                    ),
-                    NonInteractivePreference(
-                        key = "morphe_music_listenbrainz_delay_percent",
-                        titleKey = "morphe_music_scrobbling_delay_percent_title",
-                        summaryKey = "morphe_music_scrobbling_delay_percent_summary",
-                        tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference",
-                        selectable = true
-                    ),
-                    NonInteractivePreference(
-                        key = "morphe_music_listenbrainz_delay_seconds",
-                        titleKey = "morphe_music_scrobbling_delay_seconds_title",
-                        summaryKey = "morphe_music_scrobbling_delay_seconds_summary",
-                        tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference",
-                        selectable = true
-                    )
+                    *scrobbleTimingPreferences("listenbrainz")
                 ),
                 sorting = Sorting.UNSORTED
             ),
@@ -109,27 +118,7 @@ val scrobblingPatch = patch(
                         titleKey = "morphe_music_scrobbling_now_playing_title"
                     ),
                     SwitchPreference("morphe_music_lastfm_love_on_like", summary = true),
-                    NonInteractivePreference(
-                        key = "morphe_music_lastfm_min_song_duration",
-                        titleKey = "morphe_music_scrobbling_min_song_duration_title",
-                        summaryKey = "morphe_music_scrobbling_min_song_duration_summary",
-                        tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference",
-                        selectable = true
-                    ),
-                    NonInteractivePreference(
-                        key = "morphe_music_lastfm_delay_percent",
-                        titleKey = "morphe_music_scrobbling_delay_percent_title",
-                        summaryKey = "morphe_music_scrobbling_delay_percent_summary",
-                        tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference",
-                        selectable = true
-                    ),
-                    NonInteractivePreference(
-                        key = "morphe_music_lastfm_delay_seconds",
-                        titleKey = "morphe_music_scrobbling_delay_seconds_title",
-                        summaryKey = "morphe_music_scrobbling_delay_seconds_summary",
-                        tag = "app.morphe.extension.shared.settings.preference.SeekBarPreference",
-                        selectable = true
-                    )
+                    *scrobbleTimingPreferences("lastfm")
                 ),
                 sorting = Sorting.UNSORTED
             ),

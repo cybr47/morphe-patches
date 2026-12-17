@@ -62,7 +62,7 @@ final class TranslatedPublisherPenPolicy {
         Set<Integer> used = new HashSet<>();
         long previousEnd = 0;
         for (Element cue : children(body)) {
-            if (!cue.getTagName().equals("p") || !onlyAttributes(cue, CUE_ATTRIBUTES)) return Collections.emptySet();
+            if (!cue.getTagName().equals("p") || !CaptionXml.attributes(cue, CUE_ATTRIBUTES)) return Collections.emptySet();
             int start = number(cue, "t", -1);
             int duration = number(cue, "d", -1);
             long end = (long) start + duration;
@@ -92,7 +92,7 @@ final class TranslatedPublisherPenPolicy {
     }
 
     private static boolean isVisiblePen(Element pen) {
-        if (!onlyAttributes(pen, PEN_ATTRIBUTES)) return false;
+        if (!CaptionXml.attributes(pen, PEN_ATTRIBUTES)) return false;
         int foreground = color(pen, "fc");
         int background = color(pen, "bc");
         int opacity = number(pen, "fo", 255);
@@ -109,14 +109,6 @@ final class TranslatedPublisherPenPolicy {
                 && number(pen, "sz", 100) == 100;
     }
 
-    private static boolean onlyAttributes(Element element, Set<String> allowed) {
-        var attributes = element.getAttributes();
-        for (int i = 0; i < attributes.getLength(); i++) {
-            if (!allowed.contains(attributes.item(i).getNodeName())) return false;
-        }
-        return true;
-    }
-
     private static int color(Element element, String attribute) {
         if (!element.hasAttribute(attribute)) return -1;
         String value = element.getAttribute(attribute);
@@ -128,7 +120,7 @@ final class TranslatedPublisherPenPolicy {
         try {
             return Integer.parseInt(element.getAttribute(attribute));
         } catch (NumberFormatException ex) {
-            Logger.printDebug(() -> "Invalid number: " + attribute + "", ex);
+            Logger.printDebug(() -> "Invalid numeric publisher pen attribute: " + attribute);
             return -1;
         }
     }

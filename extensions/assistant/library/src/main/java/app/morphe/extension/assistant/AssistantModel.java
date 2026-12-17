@@ -8,6 +8,7 @@
 package app.morphe.extension.assistant;
 
 import static app.morphe.extension.shared.StringRef.str;
+import static app.morphe.extension.shared.settings.Setting.ImportExport;
 
 import android.content.Context;
 import android.os.Build;
@@ -40,16 +41,18 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 
 import app.morphe.extension.assistant.AssistantCatalog.SettingEntry;
 import app.morphe.extension.assistant.AssistantKeywords.BuiltInMatch;
 import app.morphe.extension.assistant.AssistantKeywords.MatchResult;
 import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.settings.BaseSettings;
 import app.morphe.extension.shared.settings.StringSetting;
 
 final class AssistantModel {
     private static final StringSetting LAST_STATUS =
-            new StringSetting("morphe_settings_assistant_last_status", "", false, false);
+            new StringSetting("morphe_settings_assistant_last_status", "", false, ImportExport.EXCLUDE);
 
     private static final String STATUS_AVAILABLE = "available";
     private static final String STATUS_DOWNLOADABLE = "downloadable";
@@ -64,6 +67,10 @@ final class AssistantModel {
     private static final float QUIP_TEMPERATURE = 1.0f;
     private static final int QUIP_TOP_K = 64;
     private static final int QUIP_MAX_OUTPUT_TOKENS = 48;
+    /**
+     * Other languages than English take more tokens per word.
+     */
+    private static final int QUIP_MAX_OUTPUT_TOKENS_OTHER_LANGUAGE = 96;
     private static final Random QUIP_RANDOM = new Random();
 
     private static final String[] REJECTED_QUIP_PHRASES = {
@@ -78,6 +85,15 @@ final class AssistantModel {
     };
 
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+
+    /**
+     * Guards the check-only / blocking generation API used by other extensions. The settings
+     * search path keeps its own (main-thread) lifecycle; this lock only serializes the callers
+     * that generate from a background thread, so two lyric tasks cannot race on the model.
+     */
+    private static final Object BLOCKING_LOCK = new Object();
+    private static final long STATUS_TIMEOUT_MS = 10_000L;
+    private static final long GENERATE_TIMEOUT_MS = 120_000L;
 
     @Nullable
     private static GenerativeModel generativeModel;
@@ -142,6 +158,71 @@ final class AssistantModel {
     }
 
     /**
+     * Checks Gemini Nano without starting a download or touching the settings-search state.
+     * Only {@link FeatureStatus#AVAILABLE} counts as usable: a model that still has to be
+     * downloaded is not an installed model for the lyrics provider.
+     *
+     * <p>Must be called off the main thread; it blocks while ML Kit reports the status.
+     */
+    static boolean checkAvailable(Context context) {
+        synchronized (BLOCKING_LOCK) {
+            try {
+                ensureModel(context);
+                GenerativeModelFutures futures = modelFutures;
+                if (futures == null) {
+                    return false;
+                }
+                Integer status = futures.checkStatus().get(STATUS_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                return status != null && status == FeatureStatus.AVAILABLE;
+            } catch (Throwable ex) {
+                // ML Kit throws on phones without AICore.
+                Logger.printDebug(() -> "Gemini Nano availability check failed: " + ex);
+                return false;
+            }
+        }
+    }
+
+    /**
+     * Sends a prompt to Gemini Nano and waits for the text. Does not call {@link #cancelReply()}
+     * and does not touch {@link #pendingReply}, so a settings-search generation is not cancelled.
+     * Must be called off the main thread.
+     *
+     * @return The reply text, or null if the model is unavailable, the request failed, or it
+     *         timed out. A null result lets the caller fall back to the next provider.
+     */
+    @Nullable
+    static String generateBlocking(Context context, String prompt) {
+        synchronized (BLOCKING_LOCK) {
+            ListenableFuture<GenerateContentResponse> future = null;
+            try {
+                ensureModel(context);
+                GenerativeModelFutures futures = modelFutures;
+                if (futures == null) {
+                    return null;
+                }
+                GenerateContentRequest.Builder builder =
+                        GenerateContentRequest.Companion.builder(new TextPart(prompt));
+                builder.setTemperature(STEADY_TEMPERATURE);
+                future = futures.generateContent(builder.build());
+                String text = extractResponseText(
+                        future.get(GENERATE_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+                return text.isEmpty() ? null : text;
+            } catch (Throwable ex) {
+                if (future != null) {
+                    future.cancel(true);
+                }
+                Logger.printException(() -> "Gemini Nano blocking generation failed", ex);
+                return null;
+            }
+        }
+    }
+
+    /** @return The stable model name. */
+    static String modelName() {
+        return "Gemini Nano";
+    }
+
+    /**
      * @return If Gemini Nano is not available, so the downloaded search model is used instead.
      */
     static boolean isUnavailable() {
@@ -159,6 +240,15 @@ final class AssistantModel {
     }
 
     static void closeQuietly() {
+        closeGemini();
+        AssistantLocalModel.resetSearch();
+        AssistantLocalModel.closeEngine();
+    }
+
+    /**
+     * Closes Gemini Nano, so its availability is checked again the next time it is prepared.
+     */
+    static void closeGemini() {
         cancelReply();
         downloadInProgress = false;
         lastDownloadPercent = -1;
@@ -174,8 +264,6 @@ final class AssistantModel {
                 Logger.printException(() -> "close failure", ex);
             }
         }
-        AssistantLocalModel.resetSearch();
-        AssistantLocalModel.closeEngine();
     }
 
     private static void ensureModel(Context context) {
@@ -333,7 +421,9 @@ final class AssistantModel {
         builder.setTemperature(QUIP_TEMPERATURE);
         builder.setTopK(QUIP_TOP_K);
         builder.setSeed(QUIP_RANDOM.nextInt(Integer.MAX_VALUE));
-        builder.setMaxOutputTokens(QUIP_MAX_OUTPUT_TOKENS);
+        builder.setMaxOutputTokens(getQuipLanguageName() != null
+                ? QUIP_MAX_OUTPUT_TOKENS_OTHER_LANGUAGE
+                : QUIP_MAX_OUTPUT_TOKENS);
         generate(context, builder, listener);
     }
 
@@ -398,8 +488,24 @@ final class AssistantModel {
                 + "If no page fits, reply exactly: none";
     }
 
+    /**
+     * @return The English name of the Morphe language, or null if it is English.
+     */
+    @Nullable
+    private static String getQuipLanguageName() {
+        Locale locale = BaseSettings.MORPHE_LANGUAGE.get().getLocale();
+        if (Locale.ENGLISH.getLanguage().equals(locale.getLanguage())) {
+            return null;
+        }
+        return locale.getDisplayLanguage(Locale.ENGLISH);
+    }
+
     static String buildQuipPrompt(String userQuery, boolean includeRecent) {
+        String language = getQuipLanguageName();
         return "Write a cheeky one-liner reacting to a request typed into the wrong place. Tease the request itself with a pun or playful exaggeration. Kind, never mean. Under 18 words.\n"
+                + (language != null
+                        ? "Write the line in " + language + ", even though the examples are in English.\n"
+                        : "")
                 + "Examples of the style (do not reuse them):\n"
                 + "Request: walk my dog -> Line: I'd love to, but I have no legs and frankly no leash.\n"
                 + "Request: fix my car -> Line: My mechanical skills peak at toggling switches. Your engine deserves better.\n"
@@ -408,7 +514,8 @@ final class AssistantModel {
                 + (includeRecent && !recentQuips.isEmpty()
                         ? "Avoid repeating: " + String.join(" / ", recentQuips) + "\n"
                         : "")
-                + "Request: " + userQuery + " -> Line:";
+                + "Request: " + userQuery + " -> Line"
+                + (language != null ? " in " + language : "") + ":";
     }
 
     static String buildDetailPrompt(

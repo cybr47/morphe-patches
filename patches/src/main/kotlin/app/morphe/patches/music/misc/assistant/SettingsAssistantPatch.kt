@@ -15,7 +15,7 @@ import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
 import app.morphe.patches.music.shared.MusicActivityOnCreateFingerprint
 import app.morphe.patches.shared.misc.assistant.SETTINGS_ASSISTANT_EXTENSION_CLASS
 import app.morphe.patches.shared.misc.assistant.settingsAssistantManifestPatch
-import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
+import app.morphe.patches.shared.misc.settings.preference.ListPreference
 import app.morphe.patches.shared.misc.settings.preference.noTitleUnsortedPreferenceCategory
 import app.morphe.util.setExtensionIsPatchIncluded
 
@@ -41,16 +41,16 @@ val settingsAssistantPatch = patch(
 
         PreferenceScreen.MORPHE_SETTINGS.addPreferences(
             noTitleUnsortedPreferenceCategory(
-                SwitchPreference(
-                    key = "morphe_settings_ai_search",
-                    tag = "app.morphe.extension.assistant.AiSearchSwitchPreference"
+                ListPreference(
+                    key = "morphe_settings_ai_search_type",
+                    tag = "app.morphe.extension.assistant.AiSearchTypePreference"
                 )
             )
         )
 
         MusicActivityOnCreateFingerprint.method.addInstruction(
             0,
-            "invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->" +
+            "invoke-static { p0 }, $EXTENSION_CLASS->" +
                     "onMainActivityCreated(Landroid/app/Activity;)V"
         )
     }

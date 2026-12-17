@@ -75,9 +75,6 @@ dependencies {
 
     patchListGeneratorClasspath(libs.gson)
 
-    // Android API stubs defined here.
-    compileOnly(project(":patches:stub"))
-
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlinx.coroutines.core)
     testImplementation(libs.protobuf.javalite)
@@ -90,6 +87,7 @@ dependencies {
 animalsniffer {
     // Only the main source set ships in the patches file.
     sourceSets = listOf(project.sourceSets["main"])
+    reportsDir = layout.buildDirectory.dir("reports/animalsniffer").get().asFile
 }
 
 // The translated strings of addresources, converted to JSON at build time by the converter of

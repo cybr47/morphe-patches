@@ -12,6 +12,7 @@ import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.returnEarly
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
+import app.morphe.patches.youtube.layout.hide.shorts.ShortsPlayerViewCreatedFingerprint
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
 import app.morphe.patches.youtube.misc.playservice.is_21_20_or_greater
 import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
@@ -34,9 +35,9 @@ internal val shortsActionButtonsLayoutPatch = patch {
     dependsOn(sharedExtensionPatch)
 
     execute {
-        ShortsFragmentViewCreatedFingerprint.method.addInstruction(
+        ShortsPlayerViewCreatedFingerprint.method.addInstruction(
             0,
-            "invoke-static/range { p1 .. p1 }, $EXTENSION_CLASS->onShortsViewCreated(Landroid/view/View;)V"
+            "invoke-static { p1 }, $EXTENSION_CLASS->onShortsViewCreated(Landroid/view/View;)V"
         )
     }
 }
@@ -81,11 +82,28 @@ val shortsActionButtonsPatch = patch(
                         return-void
                     """
                 )
+
+                // The added buttons are hidden while the clear screen hides the action buttons.
+                val controllerField = it.instructionMatches.first().fieldReference
+                it.classDef.addPatchInterface(
+                    EXTENSION_REEL_WATCH_FRAGMENT_INTERFACE,
+                    "patch_isClearScreenActive",
+                    """
+                        iget-object v0, p0, $controllerField
+                        if-eqz v0, :inactive
+                        invoke-virtual { v0 }, ${IsClearScreenActiveFingerprint.method}
+                        move-result v0
+                        return v0
+                        :inactive
+                        const/4 v0, 0x0
+                        return v0
+                    """
+                )
             }
 
             ReelWatchFragmentStartPlaybackFingerprint.method.addInstruction(
                 0,
-                "invoke-static/range { p0 .. p0 }, $EXTENSION_CLASS->" +
+                "invoke-static { p0 }, $EXTENSION_CLASS->" +
                     "setReelWatchFragment($EXTENSION_REEL_WATCH_FRAGMENT_INTERFACE)V"
             )
 

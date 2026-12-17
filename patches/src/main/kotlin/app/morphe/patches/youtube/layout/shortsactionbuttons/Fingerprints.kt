@@ -9,26 +9,13 @@ package app.morphe.patches.youtube.layout.shortsactionbuttons
 
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.InstructionLocation.MatchAfterWithin
+import app.morphe.patcher.checkCast
 import app.morphe.patcher.fieldAccess
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.string
 import app.morphe.patches.youtube.layout.hide.shorts.ReelWatchFragmentClassFingerprint
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
-
-/**
- * Called when the view of the Shorts fragment is created.
- * The same method as the bottom bar container fingerprint of the Hide Shorts components patch,
- * which modifies it by its instruction indices.
- */
-internal object ShortsFragmentViewCreatedFingerprint : Fingerprint(
-    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
-    returnType = "V",
-    parameters = listOf("Landroid/view/View;", "Landroid/os/Bundle;"),
-    filters = listOf(
-        string("r_pfvc")
-    )
-)
 
 /**
  * Called when the Shorts watch fragment starts playback.
@@ -49,6 +36,22 @@ internal object ClearScreenControllerFingerprint : Fingerprint(
     returnType = "V",
     filters = listOf(
         string("shorts_clear_mode_global_key")
+    )
+)
+
+/**
+ * Whether the clear screen is on, which the controller keeps for every way of turning it on and off.
+ * The only method of the controller without parameters that reads the state as a boolean;
+ * others that return a boolean call this one.
+ */
+internal object IsClearScreenActiveFingerprint : Fingerprint(
+    classFingerprint = ClearScreenControllerFingerprint,
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "Z",
+    parameters = listOf(),
+    filters = listOf(
+        checkCast("Ljava/lang/Boolean;"),
+        methodCall(definingClass = "Ljava/lang/Boolean;", name = "booleanValue")
     )
 )
 

@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import app.morphe.extension.shared.Logger;
+import app.morphe.extension.youtube.shared.PlayerType;
 
 /**
  * All players share one media session and one background playback. The player that starts the session
@@ -207,6 +208,13 @@ public final class FixMediaSessionStopPatch {
                 return;
             }
 
+            // A video plays inline in a feed: the app keeps the media session inactive for it,
+            // and stops it when the app goes to the background. Moving it to the background
+            // would keep it playing without a media session, media notification and headset buttons.
+            if (PlayerType.getCurrent() == PlayerType.INLINE_MINIMAL) {
+                return;
+            }
+
             // The service can be in the foreground already: some app versions or A/B tests move it
             // when the video starts playing, and it stays in the foreground when the app returns from the background.
             // It is prepared again, because it gets while-in-use only if it was moved while the app was visible.
@@ -224,9 +232,12 @@ public final class FixMediaSessionStopPatch {
                 }
             }
 
+            // A transition is prepared again at every pause, also if it was prepared at an earlier pause
+            // and the app has not gone to the background since (another activity of the app was opened,
+            // or the main activity resumed without stopping): the app can have stopped the service since then.
+            boolean prepared = false;
             for (BackgroundPlayback playback : playbacks) {
-                if (playback.patch_isPlaying() && playback.patch_isIdle()
-                        && !preparedWhilePaused.contains(playback)) {
+                if (playback.patch_isPlaying() && playback.patch_isIdle()) {
                     // The app decides if the video can play in the background.
                     // Binds the service and shows the media notification, as when the video starts playing.
                     playback.patch_prepare();
@@ -238,11 +249,14 @@ public final class FixMediaSessionStopPatch {
                     } finally {
                         movingToForegroundWhilePaused = false;
                     }
-                    preparedWhilePaused.add(playback);
+                    if (!preparedWhilePaused.contains(playback)) {
+                        preparedWhilePaused.add(playback);
+                    }
+                    prepared = true;
                 }
             }
 
-            if (!preparedWhilePaused.isEmpty()) {
+            if (prepared) {
                 Logger.printDebug(() -> "Background playback prepared while the main activity pauses");
             }
         } catch (Exception ex) {

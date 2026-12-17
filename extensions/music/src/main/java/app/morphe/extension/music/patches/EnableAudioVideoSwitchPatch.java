@@ -31,7 +31,6 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -41,7 +40,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
-import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
@@ -612,9 +610,7 @@ public final class EnableAudioVideoSwitchPatch {
                 });
             }));
         }
-        ScrollView scroll = new ScrollView(activity);
-        scroll.addView(rows);
-        dialog.addContent(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        dialog.addScrollableContent(rows);
 
         versionDialog = new WeakReference<>(dialog);
         dialog.getDialog().setOnDismissListener(ignored -> {
@@ -669,7 +665,7 @@ public final class EnableAudioVideoSwitchPatch {
         StringBuilder details = new StringBuilder();
         for (String value : new String[]{track.title, track.artist, track.duration}) {
             if (value.isEmpty()) continue;
-            if (details.length() > 0) details.append(VERSION_DETAILS_SEPARATOR);
+            if (Utils.isNotEmpty(details)) details.append(VERSION_DETAILS_SEPARATOR);
             details.append(value);
         }
         return details.toString();
@@ -1188,6 +1184,7 @@ public final class EnableAudioVideoSwitchPatch {
             paint.setColorFilter(colorFilter);
         }
 
+        @Deprecated
         @Override
         public int getOpacity() {
             return PixelFormat.TRANSLUCENT;
@@ -1515,9 +1512,7 @@ public final class EnableAudioVideoSwitchPatch {
         connection.setRequestMethod("POST");
         connection.setDoOutput(true);
         connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-        try (OutputStream output = connection.getOutputStream()) {
-            output.write(body);
-        }
+        Requester.writeBody(connection, body);
 
         final int status = connection.getResponseCode();
         if (status < 400) {

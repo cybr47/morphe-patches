@@ -9,6 +9,7 @@ package app.morphe.extension.assistant;
 
 import static java.lang.Boolean.FALSE;
 import static app.morphe.extension.shared.StringRef.str;
+import static app.morphe.extension.shared.settings.Setting.ImportExport;
 
 import android.app.Activity;
 import android.content.Context;
@@ -26,13 +27,15 @@ import app.morphe.extension.shared.settings.BooleanSetting;
 import app.morphe.extension.shared.settings.IntegerSetting;
 import app.morphe.extension.shared.settings.LongSetting;
 import app.morphe.extension.shared.settings.SharedSettings;
+import app.morphe.extension.shared.settings.search.AiSearchType;
 import app.morphe.extension.shared.settings.search.SearchAssistant;
 import app.morphe.extension.shared.ui.Dim;
 
 /**
- * Finds settings by what the user describes, in the settings search bar. Gemini Nano is used if
- * the phone has it. Otherwise, a search model is downloaded by itself on an unmetered network,
- * and settings are indexed on a low priority thread, so it is ready by the time it is used.
+ * Finds settings by what the user describes, in the settings search bar. By default Gemini Nano
+ * is used if the phone has it. Otherwise, a search model is downloaded by itself on an unmetered
+ * network, and settings are indexed on a low priority thread, so it is ready by the time it is
+ * used. The user can also pick either of them.
  */
 public final class SettingsAssistant {
     /**
@@ -50,11 +53,11 @@ public final class SettingsAssistant {
      * Set if the user removed or canceled the download, so it is not downloaded by itself again.
      */
     private static final BooleanSetting AUTOMATIC_DOWNLOAD_DECLINED = new BooleanSetting(
-            "morphe_settings_ai_search_download_declined", FALSE, false, false);
+            "morphe_settings_ai_search_download_declined", FALSE, false, ImportExport.EXCLUDE);
     private static final IntegerSetting DOWNLOAD_FAILURES = new IntegerSetting(
-            "morphe_settings_ai_search_download_failures", 0, false, false);
+            "morphe_settings_ai_search_download_failures", 0, false, ImportExport.EXCLUDE);
     private static final LongSetting LAST_DOWNLOAD_FAILURE = new LongSetting(
-            "morphe_settings_ai_search_last_download_failure", 0L, false, false);
+            "morphe_settings_ai_search_last_download_failure", 0L, false, ImportExport.EXCLUDE);
 
     private static boolean appStarted;
     private static WeakReference<AssistantSearch> currentSearchRef = new WeakReference<>(null);
@@ -72,8 +75,62 @@ public final class SettingsAssistant {
     private SettingsAssistant() {
     }
 
-    static boolean isEnabled() {
-        return SharedSettings.SETTINGS_AI_SEARCH.get() && SharedSettings.SETTINGS_AI_SEARCH.isAvailable();
+    private static AiSearchType getType() {
+        return SharedSettings.SETTINGS_AI_SEARCH_TYPE.isAvailable()
+                ? SharedSettings.SETTINGS_AI_SEARCH_TYPE.get()
+                : AiSearchType.NONE;
+    }
+
+    public static boolean isEnabled() {
+        return getType() != AiSearchType.NONE;
+    }
+
+    /**
+     * @return If Gemini Nano is used when the phone has it.
+     */
+    static boolean allowsGeminiNano() {
+        AiSearchType type = getType();
+        return type == AiSearchType.DEFAULT || type == AiSearchType.GEMINI_NANO;
+    }
+
+    /**
+     * @return If the downloaded search model is used, now or once Gemini Nano is found missing.
+     */
+    static boolean allowsLocalModel() {
+        AiSearchType type = getType();
+        return type == AiSearchType.DEFAULT || type == AiSearchType.GEMMA_EMBEDDINGS;
+    }
+
+    /**
+     * @return If the downloaded search model is used now.
+     */
+    static boolean usesLocalModel() {
+        return switch (getType()) {
+            case DEFAULT -> AssistantModel.isUnavailable();
+            case GEMMA_EMBEDDINGS -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * @return The type in use. The default type is Gemini Nano if the phone had it the last time
+     *         it was checked, otherwise Gemma embeddings.
+     */
+    static AiSearchType getActiveType() {
+        AiSearchType type = getType();
+        if (type != AiSearchType.DEFAULT) {
+            return type;
+        }
+        return AssistantModel.hasGeminiLastStatus()
+                ? AiSearchType.GEMINI_NANO
+                : AiSearchType.GEMMA_EMBEDDINGS;
+    }
+
+    /**
+     * @return If Gemini Nano is the model named in the settings.
+     */
+    static boolean namesGeminiNano() {
+        return getActiveType() == AiSearchType.GEMINI_NANO;
     }
 
     // region Lifecycle
@@ -94,7 +151,7 @@ public final class SettingsAssistant {
                 return;
             }
             appStarted = true;
-            if (!isEnabled() || AssistantLocalModel.isUnsupported()) {
+            if (!allowsLocalModel() || AssistantLocalModel.isUnsupported()) {
                 return;
             }
             Context context = activity.getApplicationContext();
@@ -106,7 +163,7 @@ public final class SettingsAssistant {
     }
 
     private static void startBackgroundWork(Context context, boolean firstLaunch) {
-        if (!isEnabled()) {
+        if (!allowsLocalModel()) {
             return;
         }
         if (AssistantLocalModel.isModelInstalled(context)) {
@@ -156,25 +213,39 @@ public final class SettingsAssistant {
     }
 
     /**
-     * Turning AI search off keeps the download, unless the user deletes it when asked.
-     * Turning it on downloads it again if allowed.
+     * Changing to a type without the downloaded model keeps the download, unless the user deletes
+     * it when asked. Changing to a type with it downloads it again if allowed.
      */
-    static void onEnabledChanged(AssistantSearch search) {
+    static void onTypeChanged(AssistantSearch search) {
         Activity activity = search.host.getActivity();
         if (activity == null) {
             return;
         }
-        if (isEnabled()) {
-            AUTOMATIC_DOWNLOAD_DECLINED.resetToDefault();
-            search.prepareLocalSearch();
-        } else {
-            // The download and the index are kept, so turning it back on needs neither again.
+        if (!allowsGeminiNano()) {
+            AssistantModel.closeGemini();
+            geminiStatus = null;
+        }
+        if (!allowsLocalModel()) {
+            // The download and the index are kept, so changing back needs neither again.
             // Remove AI search deletes them.
             AssistantLocalModel.cancelDownload();
             AssistantLocalModel.resetSearch();
             AssistantLocalModel.closeEngine();
+        }
+        if (isEnabled()) {
+            AUTOMATIC_DOWNLOAD_DECLINED.resetToDefault();
+            search.restartModels();
+        } else {
             resetGuide();
         }
+    }
+
+    /**
+     * Gemini Nano was picked, but the phone does not have it, so the default type is used.
+     */
+    static void onGeminiNanoUnavailable() {
+        Utils.showToastShort(str("morphe_settings_ai_search_gemini_nano_unavailable"));
+        SharedSettings.SETTINGS_AI_SEARCH_TYPE.save(AiSearchType.DEFAULT);
     }
 
     // endregion
@@ -187,11 +258,11 @@ public final class SettingsAssistant {
     }
 
     /**
-     * Downloads the search model if the phone has no Gemini Nano, is on an unmetered network and
-     * not saving battery, and the user did not decline it.
+     * Downloads the search model if it is picked or the phone has no Gemini Nano, the phone is on
+     * an unmetered network and not saving battery, and the user did not decline it.
      */
     static void startAutomaticDownloadIfAllowed(Context context) {
-        if (!isEnabled()
+        if (!allowsLocalModel()
                 || AssistantLocalModel.isDownloading()
                 || AssistantLocalModel.isUnsupported()
                 || AUTOMATIC_DOWNLOAD_DECLINED.get()
@@ -213,7 +284,7 @@ public final class SettingsAssistant {
             return;
         }
 
-        if (AssistantModel.isUnavailable()) {
+        if (!allowsGeminiNano() || AssistantModel.isUnavailable()) {
             startDownload(context, true);
             return;
         }
@@ -262,6 +333,7 @@ public final class SettingsAssistant {
         AUTOMATIC_DOWNLOAD_DECLINED.save(true);
         AssistantLocalModel.cancelDownload();
         AssistantLocalModel.deleteModel(context);
+        LyricsEmbeddingBridge.reset();
         refreshGuide();
     }
 
@@ -384,7 +456,7 @@ public final class SettingsAssistant {
     /**
      * @return If the user closed the guide under the search bar.
      */
-    static boolean isGuideDismissed() {
+    public static boolean isGuideDismissed() {
         return SharedSettings.SETTINGS_AI_SEARCH_GUIDE_DISMISSED.get();
     }
 
@@ -400,7 +472,7 @@ public final class SettingsAssistant {
     }
 
     static String getGuideSummary() {
-        if (AssistantModel.hasGeminiLastStatus()) {
+        if (namesGeminiNano()) {
             return str("morphe_settings_assistant_summary_gemini");
         }
         return str(AssistantLocalModel.hasInstalledModelSetting()

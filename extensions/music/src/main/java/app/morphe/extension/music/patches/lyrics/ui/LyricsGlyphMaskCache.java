@@ -16,7 +16,6 @@ import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
-import android.graphics.PorterDuffColorFilter;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -274,6 +273,45 @@ final class LyricsGlyphMaskCache {
 
             canvas.restoreToCount(saveCount);
             canvas.restore();
+        }
+
+        public void drawClippedMask(
+                Canvas canvas,
+                Bitmap mask,
+                float maskScale,
+                ColorFilter filter,
+                float clipLeft,
+                float clipTop,
+                float clipRight,
+                float clipBottom) {
+            if (clipRight <= clipLeft || clipBottom <= clipTop) {
+                return;
+            }
+            canvas.save();
+            canvas.clipRect(clipLeft, clipTop, clipRight, clipBottom);
+            drawMaskTinted(canvas, mask, maskScale, filter, 1f, false);
+            canvas.restore();
+        }
+
+        public void drawCrispSplit(
+                Canvas canvas,
+                Bitmap mask,
+                float maskScale,
+                float splitX,
+                boolean isRtl,
+                float minX,
+                float maxX,
+                float minY,
+                float maxY,
+                ColorFilter pastFilter,
+                ColorFilter unlitFilter) {
+            if (isRtl) {
+                drawClippedMask(canvas, mask, maskScale, unlitFilter, minX, minY, splitX, maxY);
+                drawClippedMask(canvas, mask, maskScale, pastFilter, splitX, minY, maxX, maxY);
+            } else {
+                drawClippedMask(canvas, mask, maskScale, pastFilter, minX, minY, splitX, maxY);
+                drawClippedMask(canvas, mask, maskScale, unlitFilter, splitX, minY, maxX, maxY);
+            }
         }
     }
 

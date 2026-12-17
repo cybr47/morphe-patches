@@ -24,12 +24,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-import app.morphe.extension.assistant.AiSearchSwitchPreference;
+import app.morphe.extension.assistant.AiSearchTypePreference;
 import app.morphe.extension.assistant.BuiltInSetting;
 import app.morphe.extension.assistant.SettingsAssistant;
 import app.morphe.extension.assistant.SettingsAssistantHost;
 import app.morphe.extension.reddit.settings.RedditActivityHook;
 import app.morphe.extension.reddit.settings.preference.RedditSettingsStyle;
+import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.settings.SharedSettings;
 import app.morphe.extension.shared.settings.preference.AbstractPreferenceFragment;
 import app.morphe.extension.shared.settings.search.BaseSearchViewController;
@@ -47,6 +48,7 @@ public final class RedditSettingsAssistantHost implements SettingsAssistantHost 
     /**
      * Injection point.
      */
+    @SuppressWarnings("unused")
     public static void onMainActivityCreated(Activity activity) {
         // Reddit does not restart after the first launch, so the download can start right away.
         SettingsAssistant.onMainActivityCreated(activity, false);
@@ -60,15 +62,26 @@ public final class RedditSettingsAssistantHost implements SettingsAssistantHost 
                 new RedditSettingsAssistantHost()));
     }
 
-    public static Preference createSwitchPreference(Context context) {
-        AiSearchSwitchPreference preference =
-                new AiSearchSwitchPreference(context, SharedSettings.SETTINGS_AI_SEARCH);
-        preference.setTitle(str("morphe_settings_ai_search_title"));
-        return preference;
+    public static Preference createTypePreference(Context context) {
+        return new AiSearchTypePreference(context, SharedSettings.SETTINGS_AI_SEARCH_TYPE);
     }
 
     public static void closeAssistant() {
         SettingsAssistant.closeModel();
+    }
+
+    /**
+     * @return If AI search is on, so the search bar of the Reddit settings shows the AI badge.
+     */
+    public static boolean isAiSearchOn() {
+        return SettingsAssistant.isEnabled();
+    }
+
+    /**
+     * @return If the user closed the AI search guide, so the search bars do not animate.
+     */
+    public static boolean isGuideDismissed() {
+        return SettingsAssistant.isGuideDismissed();
     }
 
     @Nullable
@@ -168,7 +181,8 @@ public final class RedditSettingsAssistantHost implements SettingsAssistantHost 
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(target));
             intent.setPackage(activity.getPackageName());
             activity.startActivity(intent);
-        } catch (Exception ignored) {
+        } catch (Exception ex) {
+            Logger.printDebug(() -> "openBuiltIn failure", ex);
         }
     }
 }

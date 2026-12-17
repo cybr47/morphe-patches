@@ -7,6 +7,10 @@
  */
 package app.morphe.extension.youtube.patches.captions;
 
+import static app.morphe.extension.youtube.patches.captions.CaptionXml.attributes;
+
+import androidx.annotation.Nullable;
+
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -113,7 +117,7 @@ public final class DarkTextCaptionPair {
         return text.get(indexes == null ? index : indexes.getOrDefault(index, index));
     }
 
-    static Map<Integer, List<Interval>> read(Document source) {
+    static Map<Integer, List<Interval>> read(@Nullable Document source) {
         if (source == null) return Map.of();
         Element root = source.getDocumentElement();
         Element head = null, body = null;
@@ -138,6 +142,9 @@ public final class DarkTextCaptionPair {
             if (!added) return Map.of();
         }
 
+        // No paragraph can match without both window definitions and two distinct pens.
+        if (positions.isEmpty() || styles.isEmpty() || pens.size() < 2) return Map.of();
+
         // Window updates and append are outside this writer pattern. Leave those tracks native.
         List<Element> events = CaptionXml.children(body);
         Map<Integer, Long> latestEnd = new HashMap<>();
@@ -146,10 +153,9 @@ public final class DarkTextCaptionPair {
         for (int i = 0; i < events.size(); i++) {
             Element event = events.get(i);
             if (!event.getTagName().equals("p") || !attributes(event, PARAGRAPH)) return Map.of();
-            int position = number(event, "wp"), style = number(event, "ws");
+            final int position = event.hasAttribute("wp") ? number(event, "wp") : 0;
+            final int style = event.hasAttribute("ws") ? number(event, "ws") : -1;
             int start = number(event, "t"), duration = number(event, "d");
-            // A normal non-paired row may omit wp/ws and uses the native default position.
-            if (!event.hasAttribute("wp")) position = 0;
             if (position < 0 || start < 0 || duration <= 0) return Map.of();
             long end = (long) start + duration;
             if (end > Integer.MAX_VALUE) return Map.of();
@@ -178,6 +184,14 @@ public final class DarkTextCaptionPair {
         boolean dark = false;
         Node first = original.getFirstChild(), second = copy.getFirstChild();
         while (first != null && second != null) {
+            // The converter emits a bare ZWSP after the first section; delivered SRV3
+            // can instead wrap it in an unstyled s. Only match identical padding.
+            if (first.getNodeType() == Node.TEXT_NODE && second.getNodeType() == Node.TEXT_NODE
+                    && "\u200b".equals(first.getNodeValue()) && "\u200b".equals(second.getNodeValue())) {
+                first = first.getNextSibling();
+                second = second.getNextSibling();
+                continue;
+            }
             if (!(first instanceof Element a) || !(second instanceof Element b)
                     || !a.getTagName().equals("s") || !b.getTagName().equals("s")
                     || !attributes(a, Set.of("p")) || !attributes(b, Set.of("p"))
@@ -226,7 +240,7 @@ public final class DarkTextCaptionPair {
         try {
             return Integer.parseInt(value.substring(1), 16);
         } catch (NumberFormatException ex) {
-            Logger.printDebug(() -> "Invalid pen color: " + value + "", ex);
+            Logger.printDebug(() -> "Invalid caption pen color");
             return -1;
         }
     }
@@ -235,17 +249,9 @@ public final class DarkTextCaptionPair {
         try {
             return Integer.parseInt(element.getAttribute(name));
         } catch (NumberFormatException ex) {
-            Logger.printDebug(() -> "Invalid number: " + name + "", ex);
+            Logger.printDebug(() -> "Invalid numeric pen attribute: " + name);
             return -1;
         }
-    }
-
-    private static boolean attributes(Element element, Set<String> allowed) {
-        var attrs = element.getAttributes();
-        for (int i = 0; i < attrs.getLength(); i++) {
-            if (!allowed.contains(attrs.item(i).getNodeName())) return false;
-        }
-        return true;
     }
 
     private static boolean sameAttributes(Element a, Element b, Set<String> except) {
