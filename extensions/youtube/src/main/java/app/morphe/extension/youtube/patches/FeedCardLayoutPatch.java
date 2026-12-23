@@ -46,6 +46,8 @@ import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.AvatarVie
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.AvatarViewModelHolder;
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.ButtonViewModel;
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.ButtonViewModelHolder;
+import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.CapabilitiesMapping;
+import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.CapabilitiesSubscriptionConfig;
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.CardLayoutExperiments;
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.ChannelAvatar;
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.ClientResource;
@@ -78,7 +80,10 @@ import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.MetadataP
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.MetadataRow;
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.OpenPopupAction;
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.RendererContext;
+import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.SubscriptionConfig;
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.TextStyle;
+import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.ThemeMapping;
+import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.ThemeSubscriptionConfig;
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.ThumbnailBadge;
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.ThumbnailBadgeIcon;
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.ThumbnailBadgeIconSource;
@@ -153,9 +158,10 @@ public class FeedCardLayoutPatch {
     private static final String CLASSIC_TEMPLATE_NAME = "video_lockup_with_attachment.e";
     private static final String CARD_TEMPLATE_NAME = "lockup.e";
     /**
-     * Cards of the Home redesign of 21.47+, which are styled with CSS and have the model of the other cards.
+     * End of the template names of the cards of the Home redesign of 21.47+, such as "lockup_pure_css.eml-fe".
+     * They are styled with CSS, and have the model of the other cards.
      */
-    private static final String CSS_CARD_TEMPLATE_NAME = "lockup_css.e";
+    private static final String CSS_TEMPLATE_NAME_END = "_css.e";
     private static final String THUMBNAIL_BOTTOM_OVERLAY_TEMPLATE_NAME = "thumbnail_bottom_overlay.e";
 
     /**
@@ -360,7 +366,7 @@ public class FeedCardLayoutPatch {
 
             // Every element is searched on the main thread, so the element is searched as a string in native code.
             String elementText = FeedVideoCardsPatch.getElementText(bytes);
-            final boolean hasCssCard = elementText.contains(CSS_CARD_TEMPLATE_NAME);
+            final boolean hasCssCard = elementText.contains(CSS_TEMPLATE_NAME_END);
             if (!hasCssCard && !elementText.contains(CARD_TEMPLATE_NAME)) {
                 // The classic elements that the server still sends give the current version of the template.
                 if (CLASSIC_TEMPLATE.readsElements() && elementText.contains(CLASSIC_TEMPLATE_NAME)) {
@@ -378,7 +384,7 @@ public class FeedCardLayoutPatch {
             ComponentType componentType = element.getType().getComponentType();
             String uri = componentType.getTemplateConfig().getUriTemplateConfig().getUri();
             ElementModel model = componentType.getModel();
-            final boolean isCssCard = hasCssCard && ElementTemplate.isTemplate(uri, CSS_CARD_TEMPLATE_NAME);
+            final boolean isCssCard = hasCssCard && ElementTemplate.isCssCard(uri);
             if ((!isCssCard && !ElementTemplate.isTemplate(uri, CARD_TEMPLATE_NAME)) || !model.hasLockupModel()) {
                 FeedCardDiagnostics.log("card inside another element", bytes, null);
                 return bytes;
@@ -388,7 +394,8 @@ public class FeedCardLayoutPatch {
             ComponentType converted = toClassic(componentType, card);
             if (converted != null) {
                 if (isCssCard) {
-                    FeedCardDiagnostics.log("converted", bytes, CLASSIC_TEMPLATE.getUri());
+                    FeedCardDiagnostics.log("converted, with theme subscription: "
+                            + componentType.getSubscriptionConfig().hasThemeSubscriptionConfig(), bytes, CLASSIC_TEMPLATE.getUri());
                 }
             } else {
                 FeedCardDiagnostics.log("no classic layout", bytes, CLASSIC_TEMPLATE.getUri());
@@ -971,8 +978,28 @@ public class FeedCardLayoutPatch {
         return componentType.toBuilder()
                 .setTemplateConfig(ElementTemplate.templateConfig(templateUri))
                 .setModel(ElementModel.newBuilder().setVideoWithContextModel(classic))
-                .setSubscriptionConfig(CLASSIC_TEMPLATE.subscriptionConfig(componentType.getSubscriptionConfig()))
+                .setSubscriptionConfig(CLASSIC_TEMPLATE.subscriptionConfig(
+                        withContextSubscriptions(componentType.getSubscriptionConfig(), card.getContext())))
                 .build();
+    }
+
+    /**
+     * The elements styled with CSS can be without the subscriptions of the theme and the capabilities, which
+     * the classic layout needs for its colors. The identifiers of both are also in the context of the element.
+     */
+    private static SubscriptionConfig withContextSubscriptions(SubscriptionConfig config, ElementContext context) {
+        SubscriptionConfig.Builder builder = config.toBuilder();
+        // The fields of the model are set by the template.
+        if (!config.hasThemeSubscriptionConfig() && !context.getThemeIdentifier().isEmpty()) {
+            builder.setThemeSubscriptionConfig(ThemeSubscriptionConfig.newBuilder()
+                    .setMapping(ThemeMapping.newBuilder().setIdentifier(context.getThemeIdentifier())));
+        }
+        if (!config.hasCapabilitiesSubscriptionConfig() && !context.getCapabilitiesIdentifier().isEmpty()) {
+            builder.setCapabilitiesSubscriptionConfig(CapabilitiesSubscriptionConfig.newBuilder()
+                    .setMapping(CapabilitiesMapping.newBuilder()
+                            .setIdentifier(context.getCapabilitiesIdentifier())));
+        }
+        return builder.build();
     }
 
     /**
@@ -992,6 +1019,11 @@ public class FeedCardLayoutPatch {
                 String partContent = part.getText().getContent();
                 if (partContent.isEmpty()) {
                     continue;
+                }
+                // The view count of the newer cards is a number after an icon, which the classic layout
+                // does not show. The label has the number with its unit, such as "38K views".
+                if (!part.getIcon().isEmpty() && !part.getAccessibilityLabel().isEmpty()) {
+                    partContent = part.getAccessibilityLabel();
                 }
                 if (Utils.isNotEmpty(content)) {
                     content.append("   ");

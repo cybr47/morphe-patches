@@ -26,10 +26,13 @@ public class FeedCardDiagnosticsTest {
     }
 
     @Test
-    public void cssCardIsNotAnotherCard() {
-        assertTrue(ElementTemplate.isTemplate("lockup_css.e|a8d3a40d", "lockup_css.e"));
-        assertTrue(ElementTemplate.isTemplate("lockup_css.eml-fe|a8d3a40d", "lockup_css.e"));
-        assertFalse(ElementTemplate.isTemplate("lockup_css.e|a8d3a40d", "lockup.e"));
-        assertFalse(ElementTemplate.isTemplate("shorts_lockup_css.e|a8d3a40d", "lockup_css.e"));
+    public void findsCssCards() {
+        assertTrue(ElementTemplate.isCssCard("lockup_pure_css.eml-fe|ac6591726e1aa2e8"));
+        assertTrue(ElementTemplate.isCssCard("lockup_css.e|a8d3a40d"));
+        assertTrue(ElementTemplate.isCssCard("lockup_css.eml-fe|a8d3a40d"));
+        assertFalse(ElementTemplate.isCssCard("lockup.eml-fe|4f8793e00876d6eb"));
+        assertFalse(ElementTemplate.isCssCard("shorts_lockup_css.e|a8d3a40d"));
+        assertFalse(ElementTemplate.isCssCard("lockup_metadata.e|a8d3a40d"));
+        assertFalse(ElementTemplate.isTemplate("lockup_pure_css.eml-fe|ac6591726e1aa2e8", "lockup.e"));
     }
 }

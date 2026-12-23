@@ -50,6 +50,11 @@ public final class ElementTemplate {
      */
     private static final long ELEMENT_CHECK_INTERVAL_MILLIS = 60_000;
     /**
+     * Feed cards styled with CSS, whose name changes with the A/B tests.
+     */
+    private static final Pattern CSS_CARD_PATTERN =
+            Pattern.compile("lockup(?:_[a-z]+)*_css\\.e(?:ml)?(?!-js-)[^|]*\\|.+");
+    /**
      * What follows the template name, before "|hash", such as "-fe" or "-w". Anything can follow the name,
      * as it changes with the A/B tests, except another variant of the template, such as "-js-fe".
      */
@@ -280,6 +285,13 @@ public final class ElementTemplate {
         return TemplateConfig.newBuilder()
                 .setUriTemplateConfig(UriTemplateConfig.newBuilder().setUri(uri))
                 .build();
+    }
+
+    /**
+     * @return If the uri is of a feed card that is styled with CSS, such as "lockup_pure_css.eml-fe|ac6591726e1aa2e8".
+     */
+    public static boolean isCssCard(String uri) {
+        return CSS_CARD_PATTERN.matcher(uri).matches();
     }
 
     /**

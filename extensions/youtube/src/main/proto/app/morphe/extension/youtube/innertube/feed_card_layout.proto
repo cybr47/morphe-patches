@@ -626,6 +626,7 @@ message MetadataRow {
 message MetadataPart {
     AttributedText text = 2;
     string accessibilityLabel = 3;
+    bytes icon = 6; // Icon before the text, such as the one of the view count.
 }
 
 message AttributedText {
@@ -809,6 +810,9 @@ message LikeStatusEntityKey {
 
 // Context of the element models.
 message ElementContext {
+    // Identifiers of the subscriptions of the theme and the capabilities, the same as in the subscription config.
+    bytes themeIdentifier = 470784583;
+    string capabilitiesIdentifier = 516665666;
     ElementsExperiments elementsExperiments = 1022;
 }
 
