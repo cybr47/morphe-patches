@@ -1,0 +1,164 @@
+name: Update my patches
+
+# Builds fix/classic-home-tabs merged with the dev branch of the official repository,
+# and publishes it as a release that patches-bundle.json of that branch points to.
+# The merge is made for each build and is not pushed, as the token of the workflow
+# can't push the changes of the official workflow files.
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Build even if nothing changed'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 21 * * *'
+
+concurrency:
+  group: fork-update
+
+permissions: {}
+
+env:
+  BRANCH: fix/classic-home-tabs
+  UPSTREAM: https://github.com/MorpheApp/morphe-patches
+
+jobs:
+  # Runs the code of the official repository, so it can't write to this repository.
+  build:
+    if: github.repository == 'cybr47/morphe-patches'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      changed: ${{ steps.merge.outputs.changed }}
+      version: ${{ steps.merge.outputs.version }}
+      source: ${{ steps.merge.outputs.source }}
+      upstream: ${{ steps.merge.outputs.upstream }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Merge official dev
+        id: merge
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --no-tags "$UPSTREAM" dev
+          upstream=$(git rev-parse FETCH_HEAD)
+          # The last change of the branch that is not made by this workflow.
+          own=$(git log -1 --format=%H -- . ':(exclude)patches-bundle.json')
+          source="$own+$upstream"
+          previous=$(jq -r '.source // ""' patches-bundle.json)
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+          echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
+          if [ "$source" = "$previous" ] && [ "$FORCE" != "true" ]; then
+            echo "Nothing changed since the last release"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git merge --no-edit "$upstream"; then
+            # This file is always different, and is written again after the build.
+            git checkout --ours patches-bundle.json 2>/dev/null && git add patches-bundle.json
+            if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+              echo "::error::The official changes conflict with the patches of this branch:"
+              git diff --name-only --diff-filter=U
+              exit 1
+            fi
+            git commit --no-edit
+          fi
+          base=$(sed -n 's/^version *= *//p' gradle.properties | tr -d '[:space:]')
+          case "$base" in *-*) version="$base.my$GITHUB_RUN_NUMBER" ;; *) version="$base-my$GITHUB_RUN_NUMBER" ;; esac
+          [[ "$version" =~ ^[0-9A-Za-z.-]+$ ]] || { echo "::error::Unexpected version"; exit 1; }
+          sed -i "s/^version *=.*/version = $version/" gradle.properties
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Java
+        if: steps.merge.outputs.changed == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Test
+        if: steps.merge.outputs.changed == 'true'
+        timeout-minutes: 30
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :patches:checkStringResources --no-daemon
+          ./gradlew :patches:test :extensions:shared:library:testDebugUnitTest \
+            :extensions:shared-youtube:library:testDebugUnitTest \
+            :extensions:youtube:testDebugUnitTest --no-daemon
+
+      # Must run last, see build_pull_request.yml.
+      - name: Build
+        if: steps.merge.outputs.changed == 'true'
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.merge.outputs.version }}
+        run: |
+          ./gradlew :patches:buildAndroid -PpatchesName="My Morphe Patches" --no-daemon
+          file="patches/build/libs/patches-$VERSION.mpp"
+          unzip -l "$file" | grep -q 'classes.dex'
+          mkdir out && cp "$file" out/
+
+      - name: Upload
+        if: steps.merge.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: patches
+          path: out
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+      SOURCE: ${{ needs.build.outputs.source }}
+      UPSTREAM_SHA: ${{ needs.build.outputs.upstream }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BRANCH }}
+
+      - name: Download
+        uses: actions/download-artifact@v8
+        with:
+          name: patches
+          path: out
+
+      - name: Publish release
+        run: |
+          notes="My patches on top of [official dev]($UPSTREAM/commit/$UPSTREAM_SHA). Unofficial and not signed by Morphe."
+          gh release create "v$VERSION" "out/patches-$VERSION.mpp" --prerelease \
+            --target "$(git rev-parse HEAD)" --title "v$VERSION" --notes "$notes"
+          jq -n --arg version "$VERSION" --arg source "$SOURCE" --arg notes "$notes" \
+            --arg created "$(date -u +%Y-%m-%dT%H:%M:%S)" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/patches-$VERSION.mpp" \
+            '{created_at: $created, description: $notes, download_url: $url,
+              signature_download_url: "", version: $version, source: $source}' > patches-bundle.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add patches-bundle.json
+          git commit -m "chore: Publish v$VERSION in patches-bundle.json [skip ci]"
+          git pull --rebase origin "$BRANCH"
+          git push origin "HEAD:$BRANCH"
