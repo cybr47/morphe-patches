@@ -20,10 +20,8 @@ import android.app.Activity;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorFilter;
 import android.graphics.Insets;
 import android.graphics.Outline;
-import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.AnimatedVectorDrawable;
@@ -64,8 +62,10 @@ import app.morphe.extension.shared.patches.VideoFormat;
 import app.morphe.extension.shared.settings.preference.SeekBarPreference;
 import app.morphe.extension.shared.theme.ThemeUtils;
 import app.morphe.extension.shared.ui.Dim;
+import app.morphe.extension.shared.ui.TranslucentDrawable;
 import app.morphe.extension.shared.ui.ViewAnimations;
 import app.morphe.extension.shared.ui.ViewDirection;
+import app.morphe.extension.shared.ui.ViewParents;
 import app.morphe.extension.shared.ui.glass.GlassBackdrop;
 import app.morphe.extension.shared.ui.glass.GlassCapsuleDrawable;
 import app.morphe.extension.youtube.patches.originaltitles.RestoreOriginalTitlesPatch;
@@ -389,6 +389,15 @@ public final class MinimalMiniplayerPatch {
     /**
      * Injection point.
      * <p>
+     * Some accounts do not create the class that looks up and shows the legacy bar layout, which the bar needs.
+     */
+    public static boolean skipLegacyControls(boolean original) {
+        return original && !ENABLED;
+    }
+
+    /**
+     * Injection point.
+     * <p>
      * The legacy bar layout, looked up by YouTube itself and then left unused.
      */
     @SuppressLint("ClickableViewAccessibility")
@@ -397,11 +406,7 @@ public final class MinimalMiniplayerPatch {
 
         try {
             controlsRef = new WeakReference<>(controlsLayout);
-            barContainerRef = new WeakReference<>(
-                    controlsLayout.getParent() instanceof View barContainer
-                            ? barContainer
-                            : null
-            );
+            barContainerRef = new WeakReference<>(ViewParents.parentOf(controlsLayout));
 
             watchPlayerRef = new WeakReference<>(null);
             skipAdRef = new WeakReference<>(null);
@@ -490,7 +495,7 @@ public final class MinimalMiniplayerPatch {
             controlsLayout.setClickable(true);
             controlsLayout.setContentDescription(ACCESSIBILITY_MINIPLAYER_VIEW_STRING);
             controlsLayout.setOnClickListener(v -> {
-                if (clickModernButton(modernExpandButtonRef, "expand")) return;
+                if (clickModernExpandButton()) return;
 
                 ViewGroup controls = controlsRef.get();
                 if (controls != null && controls.getParent() instanceof View floatyBar) {
@@ -1221,6 +1226,11 @@ public final class MinimalMiniplayerPatch {
                 updateVideoClip();
                 onEnd.run();
                 morphFadeFrom = 0f;
+
+                // The navigation bar can move or appear while the bar morphs in, such as on startup.
+                if (barShapeApplied && PlayerType.getCurrent() == PlayerType.WATCH_WHILE_MINIMIZED) {
+                    reapplyBarBounds();
+                }
             }
         });
 
@@ -1258,18 +1268,19 @@ public final class MinimalMiniplayerPatch {
      * Called from {@link MiniplayerPatch} for each modern overlay button that is created.
      */
     static void setModernOverlayButton(View button) {
-        if (!ENABLED) return;
-
         try {
             final int id = button.getId();
+            if (id == MODERN_MINIPLAYER_EXPAND) {
+                // Kept in place, it is the only handle on expanding the player.
+                modernExpandButtonRef = new WeakReference<>(button);
+                return;
+            }
+            if (!ENABLED) return;
+
             if (id == MODERN_MINIPLAYER_OVERLAY_ACTION_BUTTON) {
                 modernActionButtonRef = new WeakReference<>(button);
             } else if (id == MODERN_MINIPLAYER_CLOSE) {
                 modernCloseButtonRef = new WeakReference<>(button);
-            } else if (id == MODERN_MINIPLAYER_EXPAND) {
-                // Kept in place, it is the only handle on expanding the player.
-                modernExpandButtonRef = new WeakReference<>(button);
-                return;
             } else {
                 return;
             }
@@ -1339,6 +1350,15 @@ public final class MinimalMiniplayerPatch {
         }
     }
 
+    /**
+     * Expands any modern miniplayer, even if its expand button is hidden.
+     *
+     * @return If the expand button exists and handles clicks.
+     */
+    public static boolean clickModernExpandButton() {
+        return clickModernButton(modernExpandButtonRef, "expand");
+    }
+
     private static boolean clickModernButton(WeakReference<View> buttonRef, String description) {
         View button = buttonRef.get();
         if (button == null) {
@@ -1401,18 +1421,22 @@ public final class MinimalMiniplayerPatch {
 
     /**
      * YouTube asks for the bounds when the navigation bar goes away for the keyboard, which is
-     * before the keyboard is reported as shown, and does not ask again once it is.
+     * before the keyboard is reported as shown, and does not ask again once it is. The bar also
+     * follows the navigation bar of the app, whose own layout can change without the window bottom changing.
      */
     private static final ViewTreeObserver.OnGlobalLayoutListener windowLayoutListener = () -> {
-        final int windowBottom = windowBottomFor(ENABLED ? barPlayerLayout() : otherPlayerLayout());
-        if (windowBottom == lastWindowBottom) return;
-        lastWindowBottom = windowBottom;
-
-        // Not from inside the layout pass the change is reported from.
+        // The bar also follows the navigation bar of the app, which can be laid out, shown, or
+        // moved after the bar was placed, such as on startup. The window bottom alone does not
+        // change then, so the bar is placed again for every layout change.
         if (ENABLED) {
+            // Not from inside the layout pass the change is reported from.
             Utils.runOnMainThread(MinimalMiniplayerPatch::reapplyBarBounds);
             return;
         }
+
+        final int windowBottom = windowBottomFor(otherPlayerLayout());
+        if (windowBottom == lastWindowBottom) return;
+        lastWindowBottom = windowBottom;
 
         Utils.runOnMainThread(() -> {
             if (restingBounds.isEmpty() || PlayerType.getCurrent() != PlayerType.WATCH_WHILE_MINIMIZED) {
@@ -1468,7 +1492,7 @@ public final class MinimalMiniplayerPatch {
     @Nullable
     private static View barPlayerLayout() {
         View watchPlayer = watchPlayer();
-        return watchPlayer != null && watchPlayer.getParent() instanceof View parent ? parent : null;
+        return watchPlayer == null ? null : ViewParents.parentOf(watchPlayer);
     }
 
     /**
@@ -1488,7 +1512,7 @@ public final class MinimalMiniplayerPatch {
             otherWatchPlayerRef = new WeakReference<>(watchPlayer);
         }
 
-        return watchPlayer.getParent() instanceof View parent ? parent : null;
+        return ViewParents.parentOf(watchPlayer);
     }
 
     private static void reapplyBarBounds() {
@@ -1887,20 +1911,12 @@ public final class MinimalMiniplayerPatch {
             for (int i = index - 1; i >= 0; i--) {
                 View view = group.getChildAt(i);
                 if (view.getVisibility() == View.VISIBLE && view.getWidth() > 0 && view.getHeight() > 0
-                        && view.getAlpha() > 0 && !holds(view, player)) {
+                        && view.getAlpha() > 0 && !ViewParents.isInside(player, view)) {
                     MinimalMiniplayerPatch.viewsBehind.add(0, view);
                 }
             }
             child = group;
         }
-    }
-
-    private static boolean holds(View view, @Nullable View descendant) {
-        for (View current = descendant; current != null;
-             current = current.getParent() instanceof View parent ? parent : null) {
-            if (current == view) return true;
-        }
-        return false;
     }
 
     /**
@@ -1981,7 +1997,7 @@ public final class MinimalMiniplayerPatch {
      * while it slides. The player is clipped to the video meanwhile, so the fill shows beside the video, under
      * the contents of the bar, as in the bar.
      */
-    private static final Drawable SLIDE_FILL = new Drawable() {
+    private static final Drawable SLIDE_FILL = new TranslucentDrawable() {
         @Override
         public void draw(@NonNull Canvas canvas) {
             Drawable fill = barFill;
@@ -1995,20 +2011,6 @@ public final class MinimalMiniplayerPatch {
             final int top = glassPlayerLocation[1] - glassContainerLocation[1];
             fill.setBounds(left, top, left + player.getWidth(), top + player.getHeight());
             fill.draw(canvas);
-        }
-
-        @Override
-        public void setAlpha(int alpha) {
-        }
-
-        @Override
-        public void setColorFilter(@Nullable ColorFilter colorFilter) {
-        }
-
-        @Deprecated
-        @Override
-        public int getOpacity() {
-            return PixelFormat.TRANSLUCENT;
         }
     };
 
@@ -2389,7 +2391,7 @@ public final class MinimalMiniplayerPatch {
 
         if (morph && !forcePlay) {
             // The app ships the drawable its own player uses to morph between the two icons.
-            final String name = showPause
+            String name = showPause
                     ? "player_play_pause_vector_transition"
                     : "player_pause_play_vector_transition";
 
@@ -2454,7 +2456,8 @@ public final class MinimalMiniplayerPatch {
         // ripple smaller than the circle it belongs to.
         background.setPaddingMode(LayerDrawable.PADDING_MODE_STACK);
 
-        button.setBackground(background);
+        // On the video of the glass bar, the circle is drawn over the blurred video, as the player buttons.
+        button.setBackground(overVideo && GLASS ? GlassPlayerControlsPatch.toGlass(background) : background);
 
         ViewAnimations.applyPressEffect(button);
     }

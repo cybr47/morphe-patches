@@ -38,7 +38,7 @@ import app.morphe.extension.shared.Logger;
  * it is not available, the menu has no blur and is nearly opaque instead.
  * <p>
  * Samsung devices report the cross-window blur of Android as off, but blur behind this drawable with the window blur
- * of One UI, which is what {@code View.semSetBlurInfo} of Samsung uses.
+ * of One UI, which is what {@code View.semSetBlurInfo} of Samsung uses, except in the power saving mode.
  */
 @RequiresApi(Build.VERSION_CODES.S)
 public final class BlurRegion {
@@ -115,7 +115,10 @@ public final class BlurRegion {
      */
     public static boolean isWindowBlurEnabled(View view) {
         if (isSamsungWindowBlurSupported()) {
-            return true;
+            // One UI turns its window blur off with the power saving mode, which it does not report as
+            // the cross-window blur of Android.
+            PowerManager power = view.getContext().getSystemService(PowerManager.class);
+            return power == null || !power.isPowerSaveMode();
         }
         WindowManager manager = view.getContext().getSystemService(WindowManager.class);
         return manager != null && manager.isCrossWindowBlurEnabled();
@@ -126,22 +129,22 @@ public final class BlurRegion {
      * Android does not report tunneled video playback, but if all the reasons here are fine and the blur is off
      * only while a video plays, that is the cause.
      */
-    static void logBlurEnabled(Context context, boolean enabled) {
+    public static void logBlurEnabled(Context context, boolean enabled) {
         if (!Logger.isDebugEnabled()) return;
         if (lastLoggedBlurEnabled != null && lastLoggedBlurEnabled == enabled) return;
         lastLoggedBlurEnabled = enabled;
 
         initialize();
-        final String supported = crossWindowBlurSupported == null
+        String supported = crossWindowBlurSupported == null
                 ? "unknown" : String.valueOf(crossWindowBlurSupported);
         final boolean turnedOffInSettings = Settings.Global.getInt(context.getContentResolver(),
                 "disable_window_blurs", 0) == 1;
         PowerManager power = context.getSystemService(PowerManager.class);
-        final String powerState = power == null
+        String powerState = power == null
                 ? "unknown"
                 : "battery saver: " + power.isPowerSaveMode() + ", thermal status: " + power.getCurrentThermalStatus();
 
-        final String state = "Window blur " + (enabled ? "on" : "off")
+        String state = "Window blur " + (enabled ? "on" : "off")
                 + ", supported: " + supported
                 + ", turned off in developer options: " + turnedOffInSettings
                 + ", " + powerState;

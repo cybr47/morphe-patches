@@ -58,8 +58,8 @@ public final class CaptionPlaybackTrace {
         if (ENABLED) log("player", context() + " compact=" + compact);
     }
 
-    static void miniplayerGate(Enum<?> layout, boolean nativeAllowed, boolean allowed) {
-        if (ENABLED) log("mini-gate", context() + " layout=" + layout.name()
+    static void overlayGate(Enum<?> layout, boolean nativeAllowed, boolean allowed) {
+        if (ENABLED) log("overlay-gate", context() + " layout=" + layout.name()
                 + " nativeAllowed=" + nativeAllowed + " allowed=" + allowed);
     }
 
@@ -77,11 +77,6 @@ public final class CaptionPlaybackTrace {
 
     static void ccSelection(Object track, String reason) {
         if (ENABLED) log("cc-track", context() + " track=" + CaptionWidthTrace.id(track) + " reason=" + reason);
-    }
-
-    static void ccMemory(String source, String state, boolean shorts) {
-        if (ENABLED) log("cc-memory", context() + " source=" + source
-                + " scope=" + (shorts ? "shorts" : "video") + " value=" + state);
     }
 
     static void ccDecision(String stage, String mode, boolean nativeValue, boolean value) {

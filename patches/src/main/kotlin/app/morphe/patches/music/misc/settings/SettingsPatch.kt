@@ -339,7 +339,6 @@ object PreferenceScreen : BasePreferenceScreen(rootScreenLayout = "@layout/morph
     val MISC = rootScreen(
         key = "morphe_advanced_screen",
         icon = "advanced",
-        titleKey = "morphe_advanced_screen_title",
         group = MISCELLANEOUS,
         legacyKey = "morphe_settings_music_screen_05_misc"
     )
@@ -349,6 +348,20 @@ object PreferenceScreen : BasePreferenceScreen(rootScreenLayout = "@layout/morph
         titleKey = "morphe_miniplayer_screen_title",
         sorting = Sorting.UNSORTED,
         parent = PLAYER
+    )
+
+    val MINIPLAYER_GLASS = MINIPLAYER.Category(
+        key = "morphe_music_miniplayer_glass_category",
+        titleKey = "morphe_glass_category_title"
+    )
+
+    val PLAYER_BUTTONS = PLAYER.Category(
+        key = "morphe_music_player_buttons_category",
+        titleKey = "morphe_buttons_category_title"
+    )
+    val PLAYER_PLAYBACK = PLAYER.Category(
+        key = "morphe_music_player_playback_category",
+        titleKey = "morphe_settings_group_playback_title"
     )
 
     val VIDEO_QUALITY = VIDEO.Category(

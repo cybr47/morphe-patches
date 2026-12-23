@@ -22,7 +22,7 @@ public class CaptionsInPipPatch {
      * Injection point. Called while in picture-in-picture, where YouTube hides most player overlays.
      */
     public static boolean isPipActive(String overlayName) {
-        return !CAPTIONS_OVERLAY.equals(overlayName) || !Settings.CAPTIONS_IN_PIP.get();
+        return !CaptionsActive.captions() || !CAPTIONS_OVERLAY.equals(overlayName) || !Settings.CAPTIONS_IN_PIP.get();
     }
 
     static boolean shouldHideInPip(@Nullable String overlayName, boolean pipActive, boolean captionsInPip) {
@@ -34,24 +34,29 @@ public class CaptionsInPipPatch {
      * {@link #isPipActive(String)} rewrote it, so it is false for captions when the setting is on.
      */
     public static boolean hideInPipState(String overlayName, boolean pipActive) {
-        return shouldHideInPip(overlayName, pipActive, Settings.CAPTIONS_IN_PIP.get());
+        return CaptionsActive.captions() && shouldHideInPip(overlayName, pipActive, Settings.CAPTIONS_IN_PIP.get());
     }
 
     /**
      * Injection point. The overlay's own layout state can precede the player type callback.
-     * Only change the caption overlay in a settled compact player. Never change the track.
+     * Only change the caption overlay in a compact player, and hide it while the fullscreen player
+     * is dragged. Never change the track.
      */
     public static boolean overlayVisible(String overlayName, @Nullable Enum<?> layout, boolean nativeAllowed) {
-        if (layout == null || !CAPTIONS_OVERLAY.equals(overlayName)) return nativeAllowed;
+        if (!CaptionsActive.captions() || layout == null || !CAPTIONS_OVERLAY.equals(overlayName)) return nativeAllowed;
         final boolean allowed;
         switch (layout.name()) {
             case "MINIMIZED", "WATCH_WHILE_MINIMIZED" -> allowed = showInMiniplayer();
             case "WATCH_WHILE_PICTURE_IN_PICTURE" -> allowed = Settings.CAPTIONS_IN_PIP.get();
+            // Used for the entire drag, no matter how far the player is moved. A server flag
+            // decides if YouTube itself shows captions during the drag.
+            case "SLIDING_MAXIMIZED_FULLSCREEN", "WATCH_WHILE_SLIDING_MAXIMIZED_FULLSCREEN" ->
+                    allowed = nativeAllowed && !Settings.HIDE_CAPTIONS_ON_FULLSCREEN_DRAG.get();
             default -> {
                 return nativeAllowed;
             }
         }
-        CaptionPlaybackTrace.miniplayerGate(layout, nativeAllowed, allowed);
+        CaptionPlaybackTrace.overlayGate(layout, nativeAllowed, allowed);
         return allowed;
     }
 
@@ -76,6 +81,6 @@ public class CaptionsInPipPatch {
      * picture-in-picture, which clears the caption on screen until the next one.
      */
     public static boolean isCurrentTrack(@Nullable Object track, @Nullable Object currentTrack) {
-        return Settings.CAPTIONS_IN_PIP.get() && track != null && track.equals(currentTrack);
+        return CaptionsActive.captions() && Settings.CAPTIONS_IN_PIP.get() && track != null && track.equals(currentTrack);
     }
 }

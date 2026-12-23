@@ -54,7 +54,9 @@ import app.morphe.extension.shared.ResourceType;
 import app.morphe.extension.shared.ResourceUtils;
 import app.morphe.extension.shared.StringRef;
 import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.patches.BaseVideoInformation;
 import app.morphe.extension.shared.patches.ElementHostsPatch;
+import app.morphe.extension.shared.patches.RenderNextElementsPatch;
 import app.morphe.extension.shared.patches.VideoEffectsPatch;
 import app.morphe.extension.shared.patches.components.BufferAsciiStrings;
 import app.morphe.extension.shared.patches.components.LithoFilterPatch.LithoLogging;
@@ -62,6 +64,8 @@ import app.morphe.extension.shared.patches.glassmenus.GlassMenusPatch;
 import app.morphe.extension.shared.theme.ThemeUtils;
 import app.morphe.extension.shared.ui.CustomDialog;
 import app.morphe.extension.shared.ui.Dim;
+import app.morphe.extension.shared.ui.ViewParents;
+import app.morphe.extension.shared.ui.WindowListeners;
 import app.morphe.extension.youtube.patches.AddToQueuePatch;
 import app.morphe.extension.youtube.patches.FeedVideoActionsPatch;
 import app.morphe.extension.youtube.patches.LocalQueuePatch;
@@ -76,6 +80,7 @@ import app.morphe.extension.youtube.patches.ShortsAutoplayPatch;
 import app.morphe.extension.youtube.patches.VideoDelayPatch;
 import app.morphe.extension.youtube.patches.VideoInformation;
 import app.morphe.extension.youtube.patches.captions.CopyTranscriptPatch;
+import app.morphe.extension.youtube.patches.captions.TranscriptSearchPatch;
 import app.morphe.extension.youtube.patches.components.PlayerFlyoutMenuComponentsFilter;
 import app.morphe.extension.youtube.patches.dearrow.DeArrowTitleIcon;
 import app.morphe.extension.youtube.patches.ghostplay.GhostPlayPatch;
@@ -87,6 +92,7 @@ import app.morphe.extension.youtube.patches.utils.requests.ChannelIdRequest;
 import app.morphe.extension.youtube.settings.Settings;
 import app.morphe.extension.youtube.shared.EngagementPanel;
 import app.morphe.extension.youtube.shared.ShortsPlayerState;
+import app.morphe.extension.youtube.videoplayer.CopyVideoLinkButton;
 import app.morphe.extension.youtube.videoplayer.ExportDownloadButton;
 import app.morphe.extension.youtube.videoplayer.LoopCountFlyoutButton;
 import app.morphe.extension.youtube.videoplayer.PictureinPictureButton;
@@ -764,7 +770,7 @@ public final class FlyoutUtils {
      * @return The playlist of the menu of a playlist, or empty if the menu is not the menu of a playlist.
      */
     public static String getFlyoutPlaylistIdOfMenu() {
-        final byte[] buffer = flyoutBuffer;
+        byte[] buffer = flyoutBuffer;
         if (buffer == null) {
             return "";
         }
@@ -775,7 +781,7 @@ public final class FlyoutUtils {
 
         final int start = index + PLAYLIST_ID_PREFIX_BYTES.length;
         int end = start;
-        while (end < buffer.length && isPlaylistIdByte(buffer[end])) {
+        while (end < buffer.length && BaseVideoInformation.isIdCharacter(buffer[end])) {
             end++;
         }
         // The link can be followed by a length byte that looks like part of the id.
@@ -785,17 +791,13 @@ public final class FlyoutUtils {
             int browseIndex = byteIndexOf(buffer, browseId);
             while (browseIndex >= 0) {
                 final int after = browseIndex + browseId.length;
-                if (after >= buffer.length || !isPlaylistIdByte(buffer[after])) {
+                if (after >= buffer.length || !BaseVideoInformation.isIdCharacter(buffer[after])) {
                     return candidate;
                 }
                 browseIndex = byteIndexOf(buffer, browseId, browseIndex + 1);
             }
         }
         return "";
-    }
-
-    private static boolean isPlaylistIdByte(byte b) {
-        return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_';
     }
 
     /**
@@ -841,7 +843,7 @@ public final class FlyoutUtils {
         // The menus of the full history list are not litho elements, and the menu
         // of the Shorts player belongs to the playing Short, so their request starts here.
         if (flyoutChannelIdRequest == null) {
-            final String videoId = isShortsPlayerFlyout && flyoutVideoId.isEmpty()
+            String videoId = isShortsPlayerFlyout && flyoutVideoId.isEmpty()
                     ? VideoInformation.getVideoId()
                     : flyoutVideoId;
             if (!videoId.isEmpty()) {
@@ -916,20 +918,9 @@ public final class FlyoutUtils {
      * so a listener kept after the list leaves its window keeps the list in memory.
      */
     public static void addListDrawListener(RecyclerView list, ViewTreeObserver.OnDrawListener listener) {
-        list.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override
-            public void onViewAttachedToWindow(@NonNull View view) {
-                view.getViewTreeObserver().addOnDrawListener(listener);
-            }
-
-            @Override
-            public void onViewDetachedFromWindow(@NonNull View view) {
-                view.getViewTreeObserver().removeOnDrawListener(listener);
-            }
-        });
-        if (list.isAttachedToWindow()) {
-            list.getViewTreeObserver().addOnDrawListener(listener);
-        }
+        WindowListeners.addWhileAttached(list,
+                observer -> observer.addOnDrawListener(listener),
+                observer -> observer.removeOnDrawListener(listener));
     }
 
     public static void dismissFlyout() {
@@ -1090,8 +1081,12 @@ public final class FlyoutUtils {
             nextButtonIndex = ShortsAutoplayPatch.addFlyoutButton(flyoutPanel, nextButtonIndex);
         }
 
-        final String flyoutVideoId = getFlyoutVideoId();
-        final String shortVideoId = flyoutVideoId.isEmpty() ? VideoInformation.getVideoId() : flyoutVideoId;
+        String flyoutVideoId = getFlyoutVideoId();
+        String shortVideoId = flyoutVideoId.isEmpty() ? VideoInformation.getVideoId() : flyoutVideoId;
+
+        if (CopyVideoLinkButton.isPatchIncluded()) {
+            nextButtonIndex = CopyVideoLinkButton.addFlyoutButton(flyoutPanel, nextButtonIndex, flyoutVideoId);
+        }
 
         if (CopyTranscriptPatch.isPatchIncluded()) {
             nextButtonIndex = CopyTranscriptPatch.addFlyoutButton(flyoutPanel, nextButtonIndex, shortVideoId);
@@ -1107,7 +1102,7 @@ public final class FlyoutUtils {
     }
 
     private static int addVideoFlyoutButtons(Object flyoutPanel, int nextButtonIndex) {
-        final String flyoutVideoId = getFlyoutVideoId();
+        String flyoutVideoId = getFlyoutVideoId();
 
         // Only added to the menus of posts with images.
         if (PostImageDownloadPatch.ENABLED) {
@@ -1130,7 +1125,7 @@ public final class FlyoutUtils {
         }
 
         // region to show the following buttons only for specific flyout menus.
-        final String allButtonsVideoId;
+        String allButtonsVideoId;
         if (!flyoutVideoId.isEmpty()) {
             allButtonsVideoId = flyoutVideoId;
         } else if (PlayerFlyoutMenuComponentsFilter.getTopFlyoutMenuVisible()) {
@@ -1251,6 +1246,15 @@ public final class FlyoutUtils {
                     nextButtonIndex,
                     flyoutVideoId,
                     PlayerFlyoutMenuComponentsFilter.getTopFlyoutMenuVisible()
+            );
+        }
+
+        if (TranscriptSearchPatch.isPatchIncluded()) {
+            nextButtonIndex = TranscriptSearchPatch.addFlyoutButton(
+                    flyoutPanel,
+                    nextButtonIndex,
+                    PlayerFlyoutMenuComponentsFilter.getTopFlyoutMenuVisible(),
+                    isShortFlyout
             );
         }
 
@@ -1860,7 +1864,7 @@ public final class FlyoutUtils {
         LinearLayout divider = new LinearLayout(context);
         divider.setLayoutParams(dividerParams);
         // Same 20% of the foreground the app draws its own separators with.
-        divider.setBackgroundColor((ThemeUtils.getAppForegroundColor() & 0xFFFFFF) | 0x33000000);
+        divider.setBackgroundColor(Utils.withAlpha(ThemeUtils.getAppForegroundColor(), 0x33));
 
         return divider;
     }
@@ -1896,7 +1900,7 @@ public final class FlyoutUtils {
         Logger.printDebug(() -> "Flyout buffer class: " + ((bufferObject == null)
                 ? null : bufferObject.getClass()));
 
-        final byte[] buffer = getFlyoutBuffer(bufferObject, senderView);
+        byte[] buffer = getFlyoutBuffer(bufferObject, senderView);
         flyoutBuffer = buffer;
         FlyoutVideoParser.Result bufferVideo = FlyoutVideoParser.parse(buffer);
         // Set before the queue reads the source. A Short has no duration badge,
@@ -1978,11 +1982,11 @@ public final class FlyoutUtils {
     private static byte[] findRenderNextElement(View senderView) {
         View view = senderView;
         while (view != null && !isResultsList(view)) {
-            byte[] element = ElementHostsPatch.getRootViewElement(view);
+            byte[] element = RenderNextElementsPatch.getRootViewElement(view);
             if (element != null) {
                 return element;
             }
-            view = view.getParent() instanceof View parent ? parent : null;
+            view = ViewParents.parentOf(view);
         }
         return null;
     }
@@ -2004,7 +2008,7 @@ public final class FlyoutUtils {
         // a button of the item that opens the flyout when released.
         ViewParent parent = senderView instanceof ViewGroup senderViewGroup
                 && senderView.isPressed()
-                && (senderView.getContentDescription() != null || ElementHostsPatch.isRenderNextView(senderView))
+                && (senderView.getContentDescription() != null || RenderNextElementsPatch.isRenderNextView(senderView))
                 ? senderViewGroup
                 : senderView.getParent();
         boolean cardTextsSearched = false;
@@ -2025,7 +2029,7 @@ public final class FlyoutUtils {
             }
 
             // RenderNext keeps the accessibility label in its native code.
-            FlyoutVideoParser.Result cardVideo = FlyoutVideoParser.parse(ElementHostsPatch.getRootViewElement(group));
+            FlyoutVideoParser.Result cardVideo = FlyoutVideoParser.parse(RenderNextElementsPatch.getRootViewElement(group));
             if (cardVideo.isNotVideo()) {
                 return;
             }
@@ -2066,11 +2070,11 @@ public final class FlyoutUtils {
      *         that is not a shelf, or a card of a row of cards.
      */
     private static boolean isRenderNextCard(ViewGroup group) {
-        if (!ElementHostsPatch.isRenderNextView(group) || FeedVideoCardsPatch.hasHorizontalList(group)) {
+        if (!RenderNextElementsPatch.isRenderNextView(group) || FeedVideoCardsPatch.hasHorizontalList(group)) {
             return false;
         }
         if (!(group.getParent() instanceof ViewGroup parent)
-                || !ElementHostsPatch.isRenderNextView(parent)
+                || !RenderNextElementsPatch.isRenderNextView(parent)
                 || FeedVideoCardsPatch.hasHorizontalList(parent)) {
             return true;
         }
@@ -2121,13 +2125,8 @@ public final class FlyoutUtils {
             final boolean hasDelimiter = cardText.indexOf('•') >= 0 || cardText.indexOf('·') >= 0;
             (hasDelimiter ? metadata : titles).add(cardText);
         }
-        if (view instanceof ViewGroup group) {
-            for (int i = 0, count = group.getChildCount(); i < count; i++) {
-                View child = group.getChildAt(i);
-                if (child.getVisibility() == View.VISIBLE && !FeedVideoCardsPatch.isHorizontalList(child)) {
-                    collectCardTexts(child, titles, metadata);
-                }
-            }
+        for (View child : FeedVideoCardsPatch.getCardChildren(view)) {
+            collectCardTexts(child, titles, metadata);
         }
     }
 
@@ -2140,7 +2139,7 @@ public final class FlyoutUtils {
 
             int playlistIdEnd = playlistIdStart;
             while (playlistIdEnd < flyoutBuffer.length) {
-                if (!isPlaylistIdByte(flyoutBuffer[playlistIdEnd])) {
+                if (!BaseVideoInformation.isIdCharacter(flyoutBuffer[playlistIdEnd])) {
                     break;
                 }
                 playlistIdEnd++;
@@ -2190,7 +2189,7 @@ public final class FlyoutUtils {
         final int haystackLen = haystack.length;
         final int numNeedles = needles.size();
 
-        final boolean[] found = new boolean[numNeedles];
+        boolean[] found = new boolean[numNeedles];
         int foundCount = 0;
 
         for (int i = start; i < haystackLen; i++) {

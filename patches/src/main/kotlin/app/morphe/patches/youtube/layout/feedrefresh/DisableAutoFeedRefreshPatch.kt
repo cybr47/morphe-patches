@@ -7,6 +7,7 @@
 
 package app.morphe.patches.youtube.layout.feedrefresh
 
+import app.morphe.patcher.Match
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
@@ -333,11 +334,11 @@ internal val keepPagesPatch = patch(
                 val pageStyleProviderMethod = it.instructionMatches[2].methodReference
                 val pageStyleType = it.instructionMatches[4].getInstruction<ReferenceInstruction>().reference
                 val pageStyleMethod = it.instructionMatches[5].methodReference
-                val currentPageListenerField = it.instructionMatches[6].fieldReference
+                val currentPageListenerField = it.instructionMatches[7].fieldReference
 
                 val tellsCurrentPage = if (is_21_50_or_greater) {
                     // The listeners object holds both listeners of the current page.
-                    listOf(7, 10).joinToString(
+                    listOf(8, 11).joinToString(
                         separator = "\n",
                         prefix = "iget-object v0, p0, $currentPageListenerField\n"
                     ) { matchIndex ->
@@ -354,7 +355,7 @@ internal val keepPagesPatch = patch(
                 } else {
                     """
                         iget-object v0, p0, $currentPageListenerField
-                        invoke-interface { v0, p0 }, ${it.instructionMatches[7].methodReference}
+                        invoke-interface { v0, p0 }, ${it.instructionMatches[8].methodReference}
                     """
                 }
 
@@ -377,13 +378,8 @@ internal val keepPagesPatch = patch(
             }
         } else if (is_20_51_or_greater) {
             PaneFragmentOnStartLegacyFingerprint.let {
-                val currentPageListenerField = it.instructionMatches[0].fieldReference
-                val currentPageListenerMethod = it.instructionMatches[1].methodReference
-                val updatesPageStyleCall = it.instructionMatches[2]
-                val pageStyleProviderField = it.instructionMatches[5].fieldReference
-                val pageStyleProviderMethod = it.instructionMatches[6].methodReference
-                val pageStyleType = it.instructionMatches[8].getInstruction<ReferenceInstruction>().reference
-                val pageStyleMethod = it.instructionMatches[9].methodReference
+                val currentPageListenerField = it.instructionMatches[1].fieldReference
+                val currentPageListenerMethod = it.instructionMatches[2].methodReference
 
                 mutableClassDefBy(paneFragmentType).addPatchInterface(
                     EXTENSION_PANE_FRAGMENT_INTERFACE,
@@ -391,15 +387,7 @@ internal val keepPagesPatch = patch(
                     """
                         iget-object v0, p0, $currentPageListenerField
                         invoke-interface { v0, p0 }, $currentPageListenerMethod
-                        ${updatesPageStyleCall.instruction.opcode.name} { p0 }, ${updatesPageStyleCall.methodReference}
-                        move-result v0
-                        if-eqz v0, :done
-                        iget-object v0, p0, $pageStyleProviderField
-                        invoke-interface { v0 }, $pageStyleProviderMethod
-                        move-result-object v0
-                        check-cast v0, $pageStyleType
-                        invoke-interface { v0, p0 }, $pageStyleMethod
-                        :done
+                        ${updatePageStyle(it.instructionMatches, 3)}
                         $showsToolbarButtons
                         return-void
                     """
@@ -407,18 +395,13 @@ internal val keepPagesPatch = patch(
             }
         } else {
             val onResumeMatch = PaneFragmentOnResumeBefore2051Fingerprint.match()
-            val navigatorField = onResumeMatch.instructionMatches[1].fieldReference
-            val currentPageListenersField = onResumeMatch.instructionMatches[2].fieldReference
-            val currentPageListenersMethod = onResumeMatch.instructionMatches[3].methodReference
-            val currentPageObserversField = onResumeMatch.instructionMatches[4].fieldReference
-            val currentPageObserversMethod = onResumeMatch.instructionMatches[5].methodReference
+            val navigatorField = onResumeMatch.instructionMatches[2].fieldReference
+            val currentPageListenersField = onResumeMatch.instructionMatches[3].fieldReference
+            val currentPageListenersMethod = onResumeMatch.instructionMatches[4].methodReference
+            val currentPageObserversField = onResumeMatch.instructionMatches[5].fieldReference
+            val currentPageObserversMethod = onResumeMatch.instructionMatches[6].methodReference
 
             PaneFragmentOnStartBefore2051Fingerprint.let {
-                val updatesPageStyleCall = it.instructionMatches[0]
-                val pageStyleProviderField = it.instructionMatches[3].fieldReference
-                val pageStyleProviderMethod = it.instructionMatches[4].methodReference
-                val pageStyleType = it.instructionMatches[6].getInstruction<ReferenceInstruction>().reference
-                val pageStyleMethod = it.instructionMatches[7].methodReference
 
                 mutableClassDefBy(paneFragmentType).addPatchInterface(
                     EXTENSION_PANE_FRAGMENT_INTERFACE,
@@ -429,20 +412,32 @@ internal val keepPagesPatch = patch(
                         invoke-virtual { v1, p0 }, $currentPageListenersMethod
                         iget-object v1, v0, $currentPageObserversField
                         invoke-virtual { v1, p0 }, $currentPageObserversMethod
-                        ${updatesPageStyleCall.instruction.opcode.name} { p0 }, ${updatesPageStyleCall.methodReference}
-                        move-result v0
-                        if-eqz v0, :done
-                        iget-object v0, p0, $pageStyleProviderField
-                        invoke-interface { v0 }, $pageStyleProviderMethod
-                        move-result-object v0
-                        check-cast v0, $pageStyleType
-                        invoke-interface { v0, p0 }, $pageStyleMethod
-                        :done
+                        ${updatePageStyle(it.instructionMatches, 0)}
                         $showsToolbarButtons
                         return-void
                     """
                 )
             }
+        }
+
+        // When the app comes back from the background, the hidden pages start again with the page shown.
+        // A hidden page skips the listeners of the current page, as the pages that are not the current page do.
+        when {
+            is_21_50_or_greater -> PaneFragmentOnStartFingerprint to 6
+            is_21_49_or_greater -> PaneFragmentOnStart2149Fingerprint to 6
+            is_20_51_or_greater -> PaneFragmentOnStartLegacyFingerprint to 0
+            else -> PaneFragmentOnResumeBefore2051Fingerprint to 1
+        }.let { (fingerprint, skipMatchIndex) ->
+            val skipIndex = fingerprint.instructionMatches[skipMatchIndex].index
+            val skipRegister = fingerprint.method.getInstruction<OneRegisterInstruction>(skipIndex).registerA
+
+            fingerprint.method.addInstructions(
+                skipIndex,
+                """
+                    invoke-static { v$skipRegister, p0 }, $EXTENSION_CLASS->skipCurrentPageListeners(ZLjava/lang/Object;)Z
+                    move-result v$skipRegister
+                """
+            )
         }
 
         // When a page resumes, it gives the container of the pages the background color the server sends
@@ -694,4 +689,30 @@ val disableAutoFeedRefreshPatch = patch(
             }
         }
     }
+}
+
+/**
+ * Updates the page style with the page style provider, if the page does so when it starts.
+ * 21.48 and older, where the page asks a method of its own if it updates the page style.
+ *
+ * @param firstIndex Index of the match of the method that tells if the page updates the page style.
+ */
+private fun updatePageStyle(instructionMatches: List<Match.InstructionMatch>, firstIndex: Int): String {
+    val updatesPageStyleCall = instructionMatches[firstIndex]
+    val providerField = instructionMatches[firstIndex + 3].fieldReference
+    val providerMethod = instructionMatches[firstIndex + 4].methodReference
+    val pageStyleType = instructionMatches[firstIndex + 6].getInstruction<ReferenceInstruction>().reference
+    val pageStyleMethod = instructionMatches[firstIndex + 7].methodReference
+
+    return """
+        ${updatesPageStyleCall.instruction.opcode.name} { p0 }, ${updatesPageStyleCall.methodReference}
+        move-result v0
+        if-eqz v0, :done
+        iget-object v0, p0, $providerField
+        invoke-interface { v0 }, $providerMethod
+        move-result-object v0
+        check-cast v0, $pageStyleType
+        invoke-interface { v0, p0 }, $pageStyleMethod
+        :done
+    """
 }

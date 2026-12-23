@@ -13,9 +13,7 @@ import static app.morphe.extension.shared.patches.BaseVideoInformation.isVideoId
 
 import androidx.annotation.Nullable;
 
-import java.io.UnsupportedEncodingException;
 import java.net.URI;
-import java.net.URLDecoder;
 import java.text.Collator;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -30,6 +28,7 @@ import static app.morphe.extension.shared.StringRef.str;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.requests.Requester;
+import app.morphe.extension.shared.requests.UrlEncoding;
 import app.morphe.extension.youtube.settings.Settings;
 
 @SuppressWarnings("unused")
@@ -56,7 +55,7 @@ public final class AutoTranslateCaptionsPatch {
 
     /** Gate the repair before native lookups, including count-only calls. */
     public static boolean expandTranslations() {
-        return Settings.AUTO_TRANSLATE_ADDITIONAL_LANGUAGES.get();
+        return CaptionsActive.captions() && Settings.AUTO_TRANSLATE_ADDITIONAL_LANGUAGES.get();
     }
 
     static List<CaptionTrackInterface> addTranslationLanguages(List<CaptionTrackInterface> tracks,
@@ -210,6 +209,7 @@ public final class AutoTranslateCaptionsPatch {
     /** Injection point for the Auto-translate menu. */
     @Nullable
     public static List<CaptionTrackInterface> prioritizeMenuTracks(@Nullable List<CaptionTrackInterface> tracks) {
+        if (!CaptionsActive.captions()) return tracks;
         if (tracks == null || tracks.size() < 2) return tracks;
         try {
             List<String> favorites = CaptionLanguageChoices.favorites();
@@ -387,18 +387,16 @@ public final class AutoTranslateCaptionsPatch {
             for (String part : uri.getRawQuery().split("&", -1)) {
                 int split = part.indexOf('=');
                 String rawKey = split < 0 ? part : part.substring(0, split);
-                //noinspection CharsetObjectCanBeUsed
-                String key = URLDecoder.decode(rawKey, "UTF-8");
+                String key = UrlEncoding.decode(rawKey);
                 switch (key) {
                     case "v", "lang", "kind", "name", "tlang", "variant" -> { }
                     default -> { continue; }
                 }
                 if (!key.equals(rawKey) || fields.containsKey(key)) return null;
-                //noinspection CharsetObjectCanBeUsed
-                fields.put(key, URLDecoder.decode(split < 0 ? "" : part.substring(split + 1), "UTF-8"));
+                fields.put(key, UrlEncoding.decode(split < 0 ? "" : part.substring(split + 1)));
             }
             return fields;
-        } catch (IllegalArgumentException | UnsupportedEncodingException ex) {
+        } catch (IllegalArgumentException ex) {
             Logger.printDebug(() -> "Invalid caption url: " + ex.getClass().getSimpleName());
             return null;
         }
@@ -455,13 +453,12 @@ public final class AutoTranslateCaptionsPatch {
             int equal = parameter.indexOf('=');
             String rawKey = equal < 0 ? parameter : parameter.substring(0, equal);
             try {
-                //noinspection CharsetObjectCanBeUsed
-                if ("tlang".equals(URLDecoder.decode(rawKey, "UTF-8"))) {
+                if ("tlang".equals(UrlEncoding.decode(rawKey))) {
                     if (found >= 0 || !rawKey.equals("tlang")
                             || !parameter.equals("tlang=" + language)) return -1;
                     found = offset + "tlang=".length();
                 }
-            } catch (IllegalArgumentException | UnsupportedEncodingException ex) {
+            } catch (IllegalArgumentException ex) {
                 Logger.printDebug(() -> "Invalid caption url parameter: " + ex.getClass().getSimpleName());
                 return -1;
             }

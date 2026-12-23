@@ -559,13 +559,13 @@ public class DisableAutoFeedRefreshPatch {
         }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && (hadHiddenPages || !hiddenPages.isEmpty())) {
-            final Object pageShownOnCommit = pageShown;
+            Object pageShownOnCommit = pageShown;
             transaction.patch_runOnCommit(() -> moveHiddenPagesAfterShownPage(containerId, pageShownOnCommit));
         }
 
         if (Logger.isDebugEnabled()) {
-            final Object pageShownFinal = pageShown;
-            final String actionFinal = action;
+            Object pageShownFinal = pageShown;
+            String actionFinal = action;
             final int hiddenCount = hiddenPages.size();
             Logger.printDebug(() -> actionFinal + " (" + (backStack == null ? "pane" : "fragment") + " navigator): "
                     + getPageName(pageShownFinal) + ", previous page: " + getPageName(shownPage)
@@ -644,6 +644,28 @@ public class DisableAutoFeedRefreshPatch {
             }
         }
         return page.getClass().getSimpleName();
+    }
+
+    /**
+     * Injection point.
+     * <p>
+     * When the app comes back from the background, the hidden pages start again with the page shown.
+     * A hidden page that told the app it is the current page would take the place of the page shown,
+     * and for example the back button of the search would no longer work.
+     *
+     * @param original Whether the page does not tell the app that it is the current page.
+     */
+    public static boolean skipCurrentPageListeners(boolean original, Object page) {
+        if (original) {
+            return true;
+        }
+        for (HiddenPage hidden : hiddenPages) {
+            if (hidden.pageRef.get() == page) {
+                Logger.printDebug(() -> "Hidden page is not the current page: " + getPageName(page));
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

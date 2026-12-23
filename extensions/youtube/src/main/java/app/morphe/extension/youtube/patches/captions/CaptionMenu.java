@@ -56,6 +56,7 @@ import app.morphe.extension.shared.ui.ViewDirection;
 import app.morphe.extension.youtube.innertube.NextResponseOuterClass.ElementRenderer;
 import app.morphe.extension.youtube.patches.VideoInformation;
 import app.morphe.extension.youtube.settings.preference.captions.CaptionAppearanceEditor;
+import app.morphe.extension.youtube.settings.Settings;
 
 /**
  * Adds supported Morphe controls to the native captions menu.
@@ -114,6 +115,7 @@ public final class CaptionMenu {
      * @return If the intent was handled and should not be started.
      */
     public static boolean openAppearanceEditor(Context context, @Nullable Intent intent) {
+        if (!CaptionsActive.captions()) return false;
         try {
             if (intent != null && android.provider.Settings.ACTION_CAPTIONING_SETTINGS.equals(intent.getAction())) {
                 return CaptionAppearanceEditor.show(context);
@@ -127,6 +129,7 @@ public final class CaptionMenu {
     /** YouTube's caption sheet supplies this explanatory text through Litho. */
     @Nullable
     public static CharSequence onCaptionMenuText(@Nullable ContextInterface context, @Nullable CharSequence text) {
+        if (!CaptionsActive.captions()) return text;
         try {
             if (context == null || text == null || !Utils.startsWith(context.patch_getPathBuilder(), CAPTIONS_SHEET_PATH)) {
                 return text;
@@ -207,6 +210,7 @@ public final class CaptionMenu {
      * Called with the list of the old captions bottom sheet, before its footer is added.
      */
     public static void addToggle(ListView list) {
+        if (!CaptionsActive.captions()) return;
         try {
             if (menuPresentationPatched() && directAppearanceRows.add(list)) {
                 // Register before YouTube adds its explanatory footer and binds the native adapter.
@@ -264,6 +268,7 @@ public final class CaptionMenu {
      * Called with each created bottom sheet dialog.
      */
     public static void onDialog(@Nullable Dialog dialog) {
+        if (!CaptionsActive.captions()) return;
         if (dialog == null) return;
         try {
             // The direct editor footer needs its owning sheet even without optional controls.
@@ -720,7 +725,7 @@ public final class CaptionMenu {
         final int light = switchColor(context, "yt_ref_color_constants_baseline_opaque_white1_overlay10", 0xFFE6E6E6);
         final int dark = switchColor(context, "yt_ref_color_constants_baseline_opaque_black3_overlay10", 0xFF272727);
         final int inactive = switchColor(context, "yt_ref_color_constants_default_grey50", 0xFF717171);
-        final int[][] states = {{android.R.attr.state_checked}, {}};
+        int[][] states = {{android.R.attr.state_checked}, {}};
 
         // Switch gives its thumb the full track height. Keep the circle at its own size.
         LayerDrawable thumb = new LayerDrawable(new Drawable[]{switchShape(18, 18, ColorStateList.valueOf(dark))});

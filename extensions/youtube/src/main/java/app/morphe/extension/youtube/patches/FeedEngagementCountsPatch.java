@@ -319,6 +319,15 @@ public final class FeedEngagementCountsPatch {
     }
 
     /**
+     * What a like count badge draws.
+     */
+    private record Drawn(boolean loading, @Nullable String countText, @Nullable String ratioText, float likeFraction,
+                         boolean compact, boolean row, boolean joined, boolean joinedAtRight,
+                         float rowContentLeft, float rowDividerX, float rowTextSize,
+                         int left, int top, int right, int bottom) {
+    }
+
+    /**
      * Dark rounded badge with the like count and the like ratio, drawn on the overlay of the card.
      */
     private static final class CountsBadge extends FeedVideoCardsPatch.FadeInBadge implements View.OnAttachStateChangeListener {
@@ -391,6 +400,12 @@ public final class FeedEngagementCountsPatch {
         /** Where the content of the row starts, and the divider is, relative to the left of the row. */
         private float rowContentLeft;
         private float rowDividerX;
+        /**
+         * What the badge drew the last time the card was drawn, or null if it drew nothing.
+         * The card is drawn again only if the badge would draw something else.
+         */
+        @Nullable
+        private Drawn drawn;
 
         CountsBadge(View host) {
             hostRef = new WeakReference<>(host);
@@ -602,9 +617,9 @@ public final class FeedEngagementCountsPatch {
                 return;
             }
             // The smallest thumbnails, such as of the rows of a playlist, show only the like count.
-            final Rect frameThumbnail = frame.thumbnail();
+            Rect frameThumbnail = frame.thumbnail();
             final int frameWidth = frameThumbnail != null ? frameThumbnail.width() : host.getWidth();
-            final DisplayMetrics metrics = host.getResources().getDisplayMetrics();
+            DisplayMetrics metrics = host.getResources().getDisplayMetrics();
             final boolean small = frameWidth
                     < Math.min(metrics.widthPixels, metrics.heightPixels) * MAX_SMALL_THUMBNAIL_OF_SCREEN;
             ratioText = small && LIKE_COUNT ? null : videoRatioText;
@@ -641,8 +656,8 @@ public final class FeedEngagementCountsPatch {
             final int width = Math.max(px(MIN_WIDTH_DP), Math.round(contentWidth) + padding * 2);
             final int height = Math.round(contentHeight) + padding * 2;
 
-            final Rect duration = frame.duration();
-            final Rect thumbnail = frame.thumbnail();
+            Rect duration = frame.duration();
+            Rect thumbnail = frame.thumbnail();
             // In right to left languages the duration badge is at the left.
             final boolean rtl = FeedViewCountPatch.isRtl(host);
             // The top of the duration badge, or of the row it would be in.
@@ -760,7 +775,27 @@ public final class FeedEngagementCountsPatch {
                 host.getOverlay().add(this);
                 added = true;
             }
-            invalidateSelf();
+            invalidateIfChanged();
+        }
+
+        /**
+         * Draws the card again if the badge would draw something else than it drew last.
+         */
+        private void invalidateIfChanged() {
+            if (!getDrawn(isLoading()).equals(drawn)) {
+                invalidateSelf();
+            }
+        }
+
+        /**
+         * @return What the badge draws now, except its alpha and the turn of the spinner,
+         *         which draw it again when they change.
+         */
+        private Drawn getDrawn(boolean loading) {
+            Rect bounds = getBounds();
+            return new Drawn(loading, countText, ratioText, likeFraction, compact, row, joined, joinedAtRight,
+                    rowContentLeft, rowDividerX, rowPaint.getTextSize(),
+                    bounds.left, bounds.top, bounds.right, bounds.bottom);
         }
 
         /**
@@ -777,12 +812,12 @@ public final class FeedEngagementCountsPatch {
                 removeFromOverlay(host);
                 return true;
             }
-            final Rect duration = frame.duration();
-            final Rect thumbnail = frame.thumbnail();
+            Rect duration = frame.duration();
+            Rect thumbnail = frame.thumbnail();
             final boolean rtl = FeedViewCountPatch.isRtl(host);
             final int thumbnailLeft = thumbnail != null ? thumbnail.left : 0;
             final int thumbnailRight = thumbnail != null ? thumbnail.right : host.getWidth();
-            final Rect viewCount = FeedViewCountPatch.getBadgeBounds(host);
+            Rect viewCount = FeedViewCountPatch.getBadgeBounds(host);
             if (viewCount == null && FeedViewCountPatch.isViewCountPending(host)) {
                 // The view count is shown once the texts below the title are shown, so the row waits for it,
                 // instead of being shown alone and then moving next to it.
@@ -881,7 +916,7 @@ public final class FeedEngagementCountsPatch {
                 host.getOverlay().add(this);
                 added = true;
             }
-            invalidateSelf();
+            invalidateIfChanged();
             return true;
         }
 
@@ -986,10 +1021,15 @@ public final class FeedEngagementCountsPatch {
 
         @Override
         public void draw(@NonNull Canvas canvas) {
-            final boolean loading = isLoading();
-            if (!confirmed || (!hasContent() && !loading) || GlassThumbnailBadgesPatch.isDrawingCopy()) {
+            if (GlassThumbnailBadgesPatch.isDrawingCopy()) {
                 return;
             }
+            final boolean loading = isLoading();
+            if (!confirmed || (!hasContent() && !loading)) {
+                drawn = null;
+                return;
+            }
+            drawn = getDrawn(loading);
             if (row) {
                 drawRow(canvas, loading);
                 return;
@@ -1010,20 +1050,11 @@ public final class FeedEngagementCountsPatch {
                 float x = bounds.left + px(COMPACT_PADDING_DP);
                 if (countText != null || (loading && LIKE_COUNT)) {
                     final int iconSize = px(COMPACT_ICON_DP);
-                    Drawable icon = getLikeIcon();
-                    if (icon != null) {
-                        final int top = Math.round(centerY - iconSize / 2f);
-                        icon.setBounds(Math.round(x), top, Math.round(x) + iconSize, top + iconSize);
-                        icon.setAlpha(255);
-                        icon.draw(canvas);
-                    }
+                    drawLikeIcon(canvas, x, centerY, iconSize);
                     x += iconSize + gap;
                 }
                 if (loading) {
-                    final float spinnerSize = px(SPINNER_DP);
-                    rect.set(x, centerY - spinnerSize / 2, x + spinnerSize, centerY + spinnerSize / 2);
-                    FeedVideoCardsPatch.drawSpinner(canvas, rect, spinnerPaint);
-                    invalidateSelf();
+                    drawSpinner(canvas, x, centerY, px(SPINNER_DP));
                     return;
                 }
                 if (countText != null) {
@@ -1121,6 +1152,24 @@ public final class FeedEngagementCountsPatch {
          * Draws the background, {@link #rect} with the corners of {@link #radii}, as glass or dark.
          * Shown with the loading spinner, so it does not fade in.
          */
+        private static void drawLikeIcon(Canvas canvas, float left, float centerY, int size) {
+            Drawable icon = getLikeIcon();
+            if (icon != null) {
+                final int top = Math.round(centerY - size / 2f);
+                icon.setBounds(Math.round(left), top, Math.round(left) + size, top + size);
+                // Shared by all badges, and shown with the loading spinner, so it does not fade in.
+                icon.setAlpha(255);
+                icon.draw(canvas);
+            }
+        }
+
+        private void drawSpinner(Canvas canvas, float left, float centerY, float size) {
+            rect.set(left, centerY - size / 2, left + size, centerY + size / 2);
+            FeedVideoCardsPatch.drawSpinner(canvas, rect, spinnerPaint);
+            // Drawn again, so the spinner turns.
+            invalidateSelf();
+        }
+
         private void drawBackground(Canvas canvas) {
             View host = hostRef.get();
             if (host == null || !glass.draw(canvas, host, rect, radii, 0, 0, 255)) {
@@ -1160,23 +1209,12 @@ public final class FeedEngagementCountsPatch {
 
             if (countText != null || (loading && LIKE_COUNT)) {
                 final int iconSize = Math.round(textSize * ROW_ICON_OF_TEXT);
-                Drawable icon = getLikeIcon();
-                if (icon != null) {
-                    final int top = Math.round(centerY - iconSize / 2f);
-                    icon.setBounds(Math.round(x), top, Math.round(x) + iconSize, top + iconSize);
-                    // Shared by all badges, and shown with the loading spinner, so it does not fade in.
-                    icon.setAlpha(255);
-                    icon.draw(canvas);
-                }
+                drawLikeIcon(canvas, x, centerY, iconSize);
                 x += iconSize + gap;
             }
 
             if (loading) {
-                final float spinnerSize = textSize * ROW_BAR_OF_TEXT;
-                rect.set(x, centerY - spinnerSize / 2, x + spinnerSize, centerY + spinnerSize / 2);
-                FeedVideoCardsPatch.drawSpinner(canvas, rect, spinnerPaint);
-                // Drawn again, so the spinner turns.
-                invalidateSelf();
+                drawSpinner(canvas, x, centerY, textSize * ROW_BAR_OF_TEXT);
                 return;
             }
 

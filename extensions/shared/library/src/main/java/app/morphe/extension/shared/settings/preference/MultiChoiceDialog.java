@@ -31,6 +31,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,6 +40,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 import app.morphe.extension.shared.theme.ThemeUtils;
+import app.morphe.extension.shared.ui.AccessibilityActions;
 import app.morphe.extension.shared.ui.CustomDialog;
 import app.morphe.extension.shared.ui.Dim;
 import app.morphe.extension.shared.ui.DragGrip;
@@ -51,6 +53,13 @@ import app.morphe.extension.shared.ui.DragGrip;
 public final class MultiChoiceDialog {
 
     public record Choice(String value, CharSequence label) {
+        /**
+         * Sorts the choices by their labels, in the alphabet of the language.
+         */
+        public static void sortByLabel(List<Choice> choices, Locale locale) {
+            Collator collator = Collator.getInstance(locale);
+            choices.sort((first, second) -> collator.compare(first.label().toString(), second.label().toString()));
+        }
     }
 
     /**
@@ -62,8 +71,8 @@ public final class MultiChoiceDialog {
     private record Row(Choice choice, boolean picked) {
     }
 
-    private static final int ACTION_MOVE_UP = View.generateViewId();
-    private static final int ACTION_MOVE_DOWN = View.generateViewId();
+    private static final int ACTION_MOVE_UP = AccessibilityActions.FIRST_ID;
+    private static final int ACTION_MOVE_DOWN = AccessibilityActions.FIRST_ID + 1;
 
     public static final class Builder {
         private final Context context;
@@ -150,6 +159,13 @@ public final class MultiChoiceDialog {
             this.availableTitle = availableTitle;
             this.emptyMessage = emptyMessage;
             return this;
+        }
+
+        /**
+         * Keeps the picked entries in a section of their own, with no limit of how many are picked.
+         */
+        public Builder setOrdered(CharSequence pickedTitle, CharSequence availableTitle, CharSequence emptyMessage) {
+            return setOrdered(Integer.MAX_VALUE, "", pickedTitle, availableTitle, emptyMessage);
         }
 
         /**
@@ -470,12 +486,10 @@ public final class MultiChoiceDialog {
 
             final int index = picked.indexOf(row.choice().value());
             if (index > 0) {
-                info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
-                        ACTION_MOVE_UP, str("morphe_settings_move_up")));
+                AccessibilityActions.add(info, ACTION_MOVE_UP, str("morphe_settings_move_up"));
             }
             if (index + 1 < picked.size()) {
-                info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
-                        ACTION_MOVE_DOWN, str("morphe_settings_move_down")));
+                AccessibilityActions.add(info, ACTION_MOVE_DOWN, str("morphe_settings_move_down"));
             }
         }
 

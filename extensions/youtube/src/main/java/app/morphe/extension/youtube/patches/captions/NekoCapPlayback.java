@@ -17,6 +17,7 @@ import android.os.Looper;
 import android.text.TextPaint;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.CaptioningManager;
 
 import androidx.annotation.Nullable;
 
@@ -59,7 +60,7 @@ final class NekoCapPlayback {
     }
 
     static boolean isEnabled() {
-        return isSupported() && Settings.COMMUNITY_CAPTIONS.get();
+        return CaptionsActive.captions() && isSupported() && Settings.COMMUNITY_CAPTIONS.get();
     }
 
     private static boolean isPatchIncluded() { return false; }
@@ -189,7 +190,7 @@ final class NekoCapPlayback {
         ViewGroup player = host.get();
         final boolean attached = player != null && player.isAttachedToWindow();
         // A hidden community layer keeps its track and follows the current clock on return.
-        final boolean visible = attached && player.isShown() && !hiddenInCompactPlayer();
+        final boolean visible = attached && player.isShown() && !hiddenByPlayerType();
         // Validate the session after the native read. Playback may change while sampling.
         final long time = visible ? VideoInformation.localPlaybackTime() : -1;
         if (!owns(active.session) || PlayerType.getCurrent().isNoneHiddenOrSlidingMinimized()) {
@@ -222,8 +223,12 @@ final class NekoCapPlayback {
         main.postDelayed(tick, active.ass == null ? CUE_TICK_MS : ASS_TICK_MS);
     }
 
-    private static boolean hiddenInCompactPlayer() {
-        if (PlayerType.getCurrent() == PlayerType.WATCH_WHILE_MINIMIZED) return !CaptionsInPipPatch.showInMiniplayer();
+    /** This layer is not part of the YouTube caption overlay, so the same settings are applied here. */
+    private static boolean hiddenByPlayerType() {
+        PlayerType type = PlayerType.getCurrent();
+        if (type == PlayerType.WATCH_WHILE_MINIMIZED) return !CaptionsInPipPatch.showInMiniplayer();
+        if (type == PlayerType.WATCH_WHILE_SLIDING_MAXIMIZED_FULLSCREEN
+                && Settings.HIDE_CAPTIONS_ON_FULLSCREEN_DRAG.get()) return true;
         return !Settings.CAPTIONS_IN_PIP.get() && CaptionVideoGeometry.isCaptionPictureInPicture();
     }
 
@@ -237,7 +242,7 @@ final class NekoCapPlayback {
 
     static boolean canPublish(NekoCapAssLayer layer) {
         return layer == assLayer && active != null && owns(active.session)
-                && currentPlayer() != null && !hiddenInCompactPlayer();
+                && currentPlayer() != null && !hiddenByPlayerType();
     }
 
     static void onAssUnavailable(NekoCapAssLayer layer) {
@@ -271,9 +276,13 @@ final class NekoCapPlayback {
         Context context = player.getContext();
         var appearance = CaptionProfiles.communitySingle();
         var paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        paint.setTypeface(CaptionBaseStyle.typeface());
-        paint.setTextSize(CaptionBaseStyle.fontPixels(context.getResources().getDisplayMetrics(),
-                video.width(), video.height(), SeekBarPreference.clampToRange(Settings.CAPTION_SCALE)));
+        var manager = CaptionsActive.morpheStyle() ? null : context.getSystemService(CaptioningManager.class);
+        var style = manager == null ? null : manager.getUserStyle();
+        var metrics = context.getResources().getDisplayMetrics();
+        paint.setTypeface(style == null ? CaptionBaseStyle.typeface() : style.getTypeface());
+        paint.setTextSize(manager == null
+                ? CaptionBaseStyle.fontPixels(metrics, video.width(), video.height(), SeekBarPreference.clampToRange(Settings.CAPTION_SCALE))
+                : CaptionBaseStyle.androidFontPixels(metrics, manager.getFontScale()));
         boolean automatic = Settings.automaticCaptionWidth(false, Settings.CAPTION_WIDTH_MODE.get());
         int percentage = automatic ? 100 : SeekBarPreference.clampToRange(Settings.CAPTION_WIDTH);
         int cap = Math.max(1, video.pixelWidth() * percentage / 100);
@@ -284,10 +293,10 @@ final class NekoCapPlayback {
             CaptionVideoGeometry.requestCaptionLayout();
             NekoCap.trace("overlay-drawing");
         }
-        row.configure(text, paint, appearance, appearance.lineColor(CaptionBaseStyle.backgroundColor()),
-                true);
+        row.configure(text, paint, appearance, style,
+                appearance.lineColor(style == null ? CaptionBaseStyle.backgroundColor() : style.backgroundColor), true);
         row.setBackgroundColor(appearance.windowColor(
-                CaptionBaseStyle.windowColor()));
+                style == null ? CaptionBaseStyle.windowColor() : style.windowColor));
         row.setAutomaticWidth(automatic);
         int width = automatic ? row.automaticBoxWidth(cap) : cap;
         row.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),

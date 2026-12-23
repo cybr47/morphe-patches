@@ -55,7 +55,6 @@ internal val autoCaptionsPatch = patch(
                 "morphe_caption_known_audio_languages",
                 tag = "app.morphe.extension.youtube.settings.preference.captions.KnownCaptionLanguagesPreference",
                 selectable = true,
-                summaryKey = "morphe_caption_known_audio_languages_summary",
             ))
         }
 
@@ -76,7 +75,7 @@ internal val autoCaptionsPatch = patch(
                             dest.registerA == reason || op.opcode.setsWideRegister() && dest.registerA + 1 == reason
                         } }) { "Legacy caption reason overwritten before visibility gate" }
                     }
-                    "invoke-static { v$reason, v$register }, $EXTENSION_CLASS->disableAutoCaptions(IZ)Z"
+                    "invoke-static { p0, v$reason, v$register }, $EXTENSION_CLASS->disableAutoCaptions(${EXTENSION_SUBTITLE_MANAGER_INTERFACE}IZ)Z"
                 }
                 addInstructions(
                     index,
@@ -98,7 +97,7 @@ internal val autoCaptionsPatch = patch(
                 addInstructions(
                     index + 1,
                     """
-                        invoke-static { v$register }, $EXTENSION_CLASS->showForcedCaptions(Z)Z
+                        invoke-static { p0, v$register }, $EXTENSION_CLASS->showForcedCaptions(${EXTENSION_SUBTITLE_MANAGER_INTERFACE}Z)Z
                         move-result v$register
                     """
                 )

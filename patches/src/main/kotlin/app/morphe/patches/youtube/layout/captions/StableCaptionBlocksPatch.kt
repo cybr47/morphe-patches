@@ -90,7 +90,7 @@ internal val stableCaptionBlocksPatch = patch(
 
     execute {
         if (!is_21_15_or_greater) {
-            return@execute Logger.getLogger(this::class.java.name).warning(
+            return@execute Logger.getLogger(this::class.java.name).info(
                 "Stable caption blocks requires YouTube 21.15+"
             )
         }
@@ -669,7 +669,16 @@ internal fun MutableMethod.wrapCaptionMeasure(bodyName: String, body: (MutableMe
     val wrapper = ImmutableMethod(
         definingClass, name, parameters, returnType, accessFlags, annotations,
         hiddenApiRestrictions, MutableMethodImplementation(4),
-    ).toMutable().apply { addInstructions(0, body(nativeBody)) }
+    ).toMutable().apply {
+        addInstructions(0, """
+            sget-boolean v0, $CAPTIONS_ACTIVE
+            if-nez v0, :custom
+            invoke-direct { p0, p1, p2 }, $nativeBody
+            return-void
+            :custom
+            ${body(nativeBody)}
+        """)
+    }
     mutableClassDefBy(definingClass).methods.apply {
         remove(this@wrapCaptionMeasure)
         add(nativeBody)
@@ -754,7 +763,7 @@ private fun installPublisherPlacement(placementCall: Match.InstructionMatch, bas
         }
     }
     placement.addInstructions(0, """
-        invoke-static/range { p2 .. p2 }, $EXTENSION_POSITION_CLASS->preservePublisherAnchor(Ljava/lang/Object;)Z
+        invoke-static { p2 }, $EXTENSION_POSITION_CLASS->preservePublisherAnchor(Ljava/lang/Object;)Z
         move-result v0
         if-eqz v0, :original
         invoke-super/range { p0 .. p6 }, $nativePlacement
@@ -763,7 +772,7 @@ private fun installPublisherPlacement(placementCall: Match.InstructionMatch, bas
         nop
     """)
     rewrite.addInstructions(0, """
-        invoke-static/range { p1 .. p1 }, $EXTENSION_POSITION_CLASS->preserveSinglePublisherPlacement(Ljava/util/List;)Z
+        invoke-static { p1 }, $EXTENSION_POSITION_CLASS->preserveSinglePublisherPlacement(Ljava/util/List;)Z
         move-result v0
         if-eqz v0, :original
         invoke-super/range { p0 .. p1 }, $basePresenter
