@@ -122,6 +122,15 @@ public final class LayoutComponentsFilter extends Filter {
     private static final int BADGE_VIEW_MODEL_FIELD = 1147;
     private static final int[] BADGE_VIEW_MODEL_PATH = {194476615, 7, BADGE_VIEW_MODEL_FIELD};
     private static final int BADGE_ICON_FIELD = 7;
+    /**
+     * Logging data of a badge, and its visual element type.
+     */
+    private static final int BADGE_LOGGING_FIELD = 4;
+    private static final int BADGE_LOGGING_TYPE_FIELD = 2;
+    /**
+     * Visual element type of the 'Earns commission' badge of the metadata, which has no icon.
+     */
+    private static final long COMMISSION_BADGE_TYPE = 340493;
 
     /**
      * Field numbers of the view models of the buttons, in the protobuf of the elements.
@@ -319,7 +328,41 @@ public final class LayoutComponentsFilter extends Filter {
      */
     private static final String VIDEO_METADATA_CONTENT_PATH = "|metadata_content.e";
 
+    /**
+     * Template of the title of the watch page, with the line below it,
+     * such as "@channel  1.2M views  30K likes  3d ago  ...more".
+     */
     private static final String VIDEO_METADATA_TEMPLATE = "video_metadata.e";
+    private static final int VIDEO_METADATA_SUBTITLE_FIELD = 1017;
+    /**
+     * View count of the line: the key of the count that the app updates, such as the viewers of a live stream,
+     * the text, the length of the text, and the content description.
+     */
+    private static final int[] SUBTITLE_VIEW_COUNT_FIELDS = {2, 3, 5, 23};
+    /**
+     * Like count of the line for each like state. It is only shown with the text of every state.
+     */
+    private static final int[] SUBTITLE_LIKE_COUNT_FIELDS = {32, 33, 34};
+    /**
+     * Date of the line, the length of its text, and the key of the date that the app updates.
+     */
+    private static final int SUBTITLE_DATE_FIELD = 4;
+    private static final int SUBTITLE_DATE_TEXT_FIELD = 1;
+    private static final int SUBTITLE_DATE_LENGTH_FIELD = 6;
+    private static final int SUBTITLE_DATE_KEY_FIELD = 21;
+    /**
+     * Space between the parts of the line.
+     */
+    private static final String SUBTITLE_SEPARATOR = "  ";
+
+    /**
+     * Template of the title and the like count, view count and date at the top of the description.
+     */
+    private static final String DESCRIPTION_HEADER_TEMPLATE = "video_description_header.e";
+    /**
+     * View count in the list of counts at the top of the description. Old app versions get it as another message.
+     */
+    private static final int[] VIEW_COUNT_FACTOID_FIELDS = {2425, 357814204};
 
     /**
      * Field of the model of the videos of the classic layout (video_lockup_with_attachment.e), and its fields
@@ -1002,7 +1045,8 @@ public final class LayoutComponentsFilter extends Filter {
         );
 
         // Labels such as 'Auto-dubbed' and 'Hyped' have an icon. The texts are localized, so the badges
-        // are told apart by their icons. Badges without an icon, such as 'Featured', are not labels.
+        // are told apart by their icons. Badges without an icon, such as 'Featured', are not labels,
+        // except 'Earns commission'.
         // Each prefix is a separate group, as a group only returns the index of its first matched prefix.
         videoLabelFillIconBuffer = new ByteArrayFilterGroup(
                 null,
@@ -1217,7 +1261,7 @@ public final class LayoutComponentsFilter extends Filter {
      * @return If the badge is a label to hide, and not a badge such as 'Members only' or 'Featured'.
      */
     private boolean isVideoLabelBadge(byte[] buffer) {
-        boolean hasLabelIcon = false;
+        boolean isLabel = false;
 
         // The theme of the badge is before its text and icon in the elements of a newer A/B test,
         // so the icon is read from its field, and is searched before the theme only without the field.
@@ -1226,6 +1270,10 @@ public final class LayoutComponentsFilter extends Filter {
         if (element != null) {
             for (ProtoNode model : ProtoNode.findMessages(element, BADGE_VIEW_MODEL_PATH)) {
                 hasBadgeModel = true;
+                if (isCommissionBadge(model)) {
+                    isLabel = true;
+                    continue;
+                }
                 ProtoNode icon = ProtoNode.field(model.children, BADGE_ICON_FIELD);
                 if (icon == null || !icon.isText()) {
                     continue;
@@ -1234,11 +1282,11 @@ public final class LayoutComponentsFilter extends Filter {
                 if (iconName.startsWith(MEMBERS_ONLY_BADGE_ICON)) {
                     return false;
                 }
-                hasLabelIcon |= Utils.startsWithAny(iconName, "yt_fill_", "yt_outline_");
+                isLabel |= Utils.startsWithAny(iconName, "yt_fill_", "yt_outline_");
             }
         }
         if (hasBadgeModel) {
-            return hasLabelIcon;
+            return isLabel;
         }
 
         FilterGroupResult badge = videoLabelsBuffer.check(buffer);
@@ -1252,13 +1300,13 @@ public final class LayoutComponentsFilter extends Filter {
             }
             if (isInBadge(videoLabelFillIconBuffer, buffer, badgeStart, badgeEnd)
                     || isInBadge(videoLabelOutlineIconBuffer, buffer, badgeStart, badgeEnd)) {
-                hasLabelIcon = true;
+                isLabel = true;
             }
 
             badge = videoLabelsBuffer.check(buffer, badgeEnd);
         }
 
-        return hasLabelIcon;
+        return isLabel;
     }
 
     /**
@@ -1838,6 +1886,94 @@ public final class LayoutComponentsFilter extends Filter {
     }
 
     /**
+     * Injection point.
+     * Removes the view count from the line below the title of the watch page, such as "1.2M views   3d ago   ...more",
+     * and from the counts at the top of the description.
+     */
+    public static byte[] hideWatchPageViewCount(byte[] bytes) {
+        try {
+            if (!Settings.HIDE_VIEW_COUNT.get()) {
+                return bytes;
+            }
+
+            final String elementText = FeedVideoCardsPatch.getElementText(bytes);
+            final boolean isTitle = elementText.contains(VIDEO_METADATA_TEMPLATE);
+            if (!isTitle && !elementText.contains(DESCRIPTION_HEADER_TEMPLATE)) {
+                return bytes;
+            }
+
+            List<ProtoNode> element = ProtoNode.parse(bytes);
+            if (element == null) {
+                return bytes;
+            }
+
+            boolean modified = false;
+            if (isTitle) {
+                for (ProtoNode subtitle : ProtoNode.findMessages(element, VIDEO_METADATA_SUBTITLE_FIELD)) {
+                    modified |= removeSubtitleViewCount(subtitle.children);
+                }
+            } else {
+                for (int field : VIEW_COUNT_FACTOID_FIELDS) {
+                    for (ProtoNode factoid : ProtoNode.findMessages(element, field)) {
+                        // The item of the list of counts, as an item without its count is laid out as an empty column.
+                        factoid.getParent().remove();
+                        modified = true;
+                    }
+                }
+            }
+            if (!modified) {
+                return bytes;
+            }
+
+            Logger.printDebug(() -> "Removed the view count of the watch page");
+            return ProtoNode.write(element);
+        } catch (Exception ex) {
+            Logger.printException(() -> "hideWatchPageViewCount failure", ex);
+        }
+
+        return bytes;
+    }
+
+    /**
+     * @return If the line below the title of the watch page had a view count, which was removed.
+     */
+    private static boolean removeSubtitleViewCount(List<ProtoNode> subtitle) {
+        boolean modified = false;
+        for (int field : SUBTITLE_VIEW_COUNT_FIELDS) {
+            ProtoNode viewCount = ProtoNode.field(subtitle, field);
+            if (viewCount != null) {
+                viewCount.remove();
+                modified = true;
+            }
+        }
+        if (!modified) {
+            return false;
+        }
+
+        // Without a view count, the app shows the like count and the date without space between them.
+        for (int field : SUBTITLE_LIKE_COUNT_FIELDS) {
+            if (ProtoNode.field(subtitle, field) == null) {
+                return true;
+            }
+        }
+        ProtoNode date = ProtoNode.field(subtitle, SUBTITLE_DATE_FIELD);
+        ProtoNode dateText = date == null ? null : ProtoNode.field(date.children, SUBTITLE_DATE_TEXT_FIELD);
+        if (dateText != null) {
+            dateText.setText(SUBTITLE_SEPARATOR + dateText.decodeUtf8());
+            ProtoNode dateLength = ProtoNode.field(subtitle, SUBTITLE_DATE_LENGTH_FIELD);
+            if (dateLength != null && dateLength.getVarint() != null) {
+                dateLength.setVarint(dateLength.getVarint() + SUBTITLE_SEPARATOR.length());
+            }
+            // The app would replace the text.
+            ProtoNode dateKey = ProtoNode.field(subtitle, SUBTITLE_DATE_KEY_FIELD);
+            if (dateKey != null) {
+                dateKey.remove();
+            }
+        }
+        return true;
+    }
+
+    /**
      *
      * Injection point.
      * <p>
@@ -2304,11 +2440,12 @@ public final class LayoutComponentsFilter extends Filter {
 
             boolean modified = false;
             if (isLockup) {
-                // Only labels with an icon. Badges without an icon, such as 'Featured', are not labels.
+                // Only labels with an icon, and 'Earns commission'.
+                // Other badges without an icon, such as 'Featured', are not labels.
                 for (ProtoNode badge : ProtoNode.findMessages(element, CARD_METADATA_BADGE_PATH)) {
                     String icon = badgeIcon(badge);
-                    if (icon == null || isMembersOnlyBadge(icon)
-                            || !Utils.startsWithAny(icon, "yt_fill_", "yt_outline_")) {
+                    if (!isCommissionBadge(badge) && (icon == null || isMembersOnlyBadge(icon)
+                            || !Utils.startsWithAny(icon, "yt_fill_", "yt_outline_"))) {
                         continue;
                     }
                     ProtoNode row = removeBadge(badge);
@@ -2356,6 +2493,13 @@ public final class LayoutComponentsFilter extends Filter {
     private static String badgeIcon(ProtoNode badge) {
         ProtoNode icon = ProtoNode.field(badge.children, BADGE_ICON_FIELD);
         return icon != null && icon.isText() ? icon.getText() : null;
+    }
+
+    private static boolean isCommissionBadge(ProtoNode badge) {
+        ProtoNode logging = ProtoNode.field(badge.children, BADGE_LOGGING_FIELD);
+        ProtoNode type = logging == null ? null : ProtoNode.field(logging.children, BADGE_LOGGING_TYPE_FIELD);
+        Long value = type == null ? null : type.getVarint();
+        return value != null && value == COMMISSION_BADGE_TYPE;
     }
 
     private static boolean isMembersOnlyBadge(@Nullable String icon) {

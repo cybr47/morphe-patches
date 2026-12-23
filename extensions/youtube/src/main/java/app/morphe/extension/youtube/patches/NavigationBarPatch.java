@@ -44,7 +44,6 @@ import android.view.ViewOutlineProvider;
 import android.view.ViewStub;
 import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
-import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.TextView;
 
@@ -67,6 +66,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
 
+import app.morphe.extension.shared.ByteTrieSearch;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceType;
 import app.morphe.extension.shared.ResourceUtils;
@@ -108,6 +108,7 @@ import app.morphe.extension.shared.ui.ViewTree;
 import app.morphe.extension.shared.ui.WindowListeners;
 import app.morphe.extension.shared.ui.glass.GlassBackdrop;
 import app.morphe.extension.youtube.patches.spoof.SpoofOSNamePatch;
+import app.morphe.extension.youtube.patches.utils.ProtoNode;
 import app.morphe.extension.youtube.settings.Settings;
 import app.morphe.extension.youtube.settings.YouTubeActivityHook;
 import app.morphe.extension.youtube.shared.ActionBarMenu;
@@ -1994,28 +1995,8 @@ public final class NavigationBarPatch {
      * The search page, where the query is typed, is made again every time it is opened,
      * and it shows the last query in its text field.
      */
-    public static void clearSearchOnOpen(Object fragment, @Nullable View view) {
-        try {
-            if (!Settings.CLEAR_SEARCH_ON_OPEN.get() || view == null) {
-                return;
-            }
-
-            if (!(view.findViewById(SEARCH_EDIT_TEXT) instanceof EditText editText)) {
-                return;
-            }
-
-            // The text listener of the page updates the query and its suggestions.
-            Runnable clearSearch = () -> {
-                if (editText.length() > 0) {
-                    editText.setText("");
-                }
-            };
-            clearSearch.run();
-            // The saved text of the field can be restored after the view is created.
-            view.post(clearSearch);
-        } catch (Exception ex) {
-            Logger.printException(() -> "clearSearchOnOpen failure", ex);
-        }
+    public static String getOpenedSearchQuery(String query) {
+        return Settings.CLEAR_SEARCH_ON_OPEN.get() ? "" : query;
     }
 
     /**
@@ -2247,6 +2228,22 @@ public final class NavigationBarPatch {
 
     // Toolbar
     private static final String CHAT_BUTTON_ENUMS = "MESSAGE_BUBBLE_OVERLAP";
+
+    /**
+     * Page opened by the chat button.
+     */
+    private static final ByteTrieSearch CHAT_BUTTON_BROWSE_ID = new ByteTrieSearch(
+            ByteTrieSearch.convertStringsToBytes("FEconnections_inbox"));
+
+    /**
+     * Path from an element to the model of the top bar of the Shorts player.
+     */
+    private static final int[] SHORTS_TOP_BAR_PATH = {1, 168777401, 5, 413471385, 1, 2188};
+
+    /**
+     * Repeated field of the top bar of the Shorts player with its buttons.
+     */
+    private static final int SHORTS_TOP_BAR_BUTTON_FIELD = 6;
 
     private static final String[] CREATE_BUTTON_ENUMS = {
             "CREATION_ENTRY", // Phone layout.
@@ -2499,6 +2496,39 @@ public final class NavigationBarPatch {
     public static void hideChatButton(String enumName, View parentView, ImageView imageView) {
         final boolean shouldHide = HIDE_TOOLBAR_CHAT_BUTTON && Utils.equalsAny(enumName, CHAT_BUTTON_ENUMS);
         Utils.hideViewUnderCondition(shouldHide, parentView);
+    }
+
+    /**
+     * Injection point.
+     * <p>
+     * The top bar of the Shorts player is an element and not a toolbar. The button is removed from
+     * the model of the element, which both Litho and RenderNext use.
+     */
+    public static byte[] hideShortsChatButton(byte[] bytes) {
+        try {
+            if (!HIDE_TOOLBAR_CHAT_BUTTON || !CHAT_BUTTON_BROWSE_ID.matches(bytes)) {
+                return bytes;
+            }
+            List<ProtoNode> element = ProtoNode.parseShallow(bytes);
+            List<ProtoNode> topBar = element;
+            for (int fieldNumber : SHORTS_TOP_BAR_PATH) {
+                ProtoNode field = ProtoNode.field(topBar, fieldNumber);
+                topBar = field == null ? null : field.parseChildren();
+            }
+            if (topBar == null) {
+                return bytes;
+            }
+            for (ProtoNode button : new ArrayList<>(topBar)) {
+                if (button.getFieldNumber() == SHORTS_TOP_BAR_BUTTON_FIELD
+                        && button.payloadContains(CHAT_BUTTON_BROWSE_ID)) {
+                    button.remove();
+                }
+            }
+            return ProtoNode.isModified(element) ? ProtoNode.write(element) : bytes;
+        } catch (Exception ex) {
+            Logger.printException(() -> "hideShortsChatButton failure", ex);
+        }
+        return bytes;
     }
 
     /**
