@@ -101,6 +101,7 @@ import app.morphe.extension.youtube.patches.theme.SeekbarColorPatch;
 import app.morphe.extension.youtube.patches.utils.ElementTemplate;
 import app.morphe.extension.youtube.patches.utils.Elements;
 import app.morphe.extension.youtube.patches.utils.EntityKeys;
+import app.morphe.extension.youtube.patches.utils.FeedCardDiagnostics;
 import app.morphe.extension.youtube.patches.utils.FeedVideoCardsPatch;
 import app.morphe.extension.youtube.patches.utils.ProtoNode;
 import app.morphe.extension.youtube.settings.Settings;
@@ -151,6 +152,10 @@ public class FeedCardLayoutPatch {
      */
     private static final String CLASSIC_TEMPLATE_NAME = "video_lockup_with_attachment.e";
     private static final String CARD_TEMPLATE_NAME = "lockup.e";
+    /**
+     * Cards of the Home redesign of 21.47+, which are styled with CSS and have the model of the other cards.
+     */
+    private static final String CSS_CARD_TEMPLATE_NAME = "lockup_css.e";
     private static final String THUMBNAIL_BOTTOM_OVERLAY_TEMPLATE_NAME = "thumbnail_bottom_overlay.e";
 
     /**
@@ -270,6 +275,7 @@ public class FeedCardLayoutPatch {
     private static final StringRef SAVE_TO_WATCH_LATER = StringRef.sfc("morphe_save_to_watch_later_title");
     private static final StringRef SAVE_TO_PLAYLIST = StringRef.sfc("accessibility_save_to_playlists");
 
+    private static final String THUMBNAIL_URL_PATH = "/vi";
     /**
      * Thumbnail url, such as /vi/, /vi_webp/ or /vi_lc/ (localized thumbnails).
      */
@@ -354,12 +360,16 @@ public class FeedCardLayoutPatch {
 
             // Every element is searched on the main thread, so the element is searched as a string in native code.
             String elementText = FeedVideoCardsPatch.getElementText(bytes);
-            if (!elementText.contains(CARD_TEMPLATE_NAME)) {
+            final boolean hasCssCard = elementText.contains(CSS_CARD_TEMPLATE_NAME);
+            if (!hasCssCard && !elementText.contains(CARD_TEMPLATE_NAME)) {
                 // The classic elements that the server still sends give the current version of the template.
                 if (CLASSIC_TEMPLATE.readsElements() && elementText.contains(CLASSIC_TEMPLATE_NAME)) {
                     ComponentType componentType = Element.parseFrom(bytes).getType().getComponentType();
                     CLASSIC_TEMPLATE.onElement(componentType.getTemplateConfig().getUriTemplateConfig().getUri(),
                             componentType.getSubscriptionConfig());
+                }
+                if (elementText.contains(THUMBNAIL_URL_PATH) && !elementText.contains(CLASSIC_TEMPLATE_NAME)) {
+                    FeedCardDiagnostics.log("not a card", bytes, null);
                 }
                 return bytes;
             }
@@ -368,13 +378,20 @@ public class FeedCardLayoutPatch {
             ComponentType componentType = element.getType().getComponentType();
             String uri = componentType.getTemplateConfig().getUriTemplateConfig().getUri();
             ElementModel model = componentType.getModel();
-            if (!ElementTemplate.isTemplate(uri, CARD_TEMPLATE_NAME) || !model.hasLockupModel()) {
+            final boolean isCssCard = hasCssCard && ElementTemplate.isTemplate(uri, CSS_CARD_TEMPLATE_NAME);
+            if ((!isCssCard && !ElementTemplate.isTemplate(uri, CARD_TEMPLATE_NAME)) || !model.hasLockupModel()) {
+                FeedCardDiagnostics.log("card inside another element", bytes, null);
                 return bytes;
             }
 
             LockupModel card = model.getLockupModel();
             ComponentType converted = toClassic(componentType, card);
-            if (converted == null) {
+            if (converted != null) {
+                if (isCssCard) {
+                    FeedCardDiagnostics.log("converted", bytes, CLASSIC_TEMPLATE.getUri());
+                }
+            } else {
+                FeedCardDiagnostics.log("no classic layout", bytes, CLASSIC_TEMPLATE.getUri());
                 // The other cards, such as the posts, have no classic layout, and the videos keep the card layout
                 // while the version of the classic template is not known. The experiments of the card layout are
                 // sent only to the accounts of the A/B test, so without them the card style is not drawn.
@@ -947,6 +964,8 @@ public class FeedCardLayoutPatch {
                         .setInlinePlayback(lockupViewModel.getInlinePlayback().getInlinePlayback()))
                 .setContext(withoutCardExperiments(card.getContext()))
                 .setEnvironment(card.getEnvironment())
+                // Replaced by the subscription of the theme, which the element can be without.
+                .setTheme(card.getTheme())
                 .build();
 
         return componentType.toBuilder()
