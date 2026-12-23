@@ -21,6 +21,7 @@ import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import java.util.logging.Logger
 
 // Home tab style config. The default value is 0, and value 2 enables the glass effect.
 private const val HOME_TAB_STYLE_CONFIG = 0x400220acL
@@ -45,7 +46,6 @@ private object HomeTabStyleFingerprint : Fingerprint(
 val classicHomeTabsPatch = patch(
     name = "Classic Home tabs",
     description = "Uses the solid selection highlight on the Home feed tabs.",
-    default = false,
 ) {
     dependsOn(versionCheckPatch)
     compatibleWith(COMPATIBILITY_YOUTUBE)
@@ -53,7 +53,15 @@ val classicHomeTabsPatch = patch(
     execute {
         if (!is_21_45_or_greater) return@execute
 
-        HomeTabStyleFingerprint.matchOrNull()?.let { match ->
+        val homeTabStyleMatch = HomeTabStyleFingerprint.matchOrNull()
+        if (homeTabStyleMatch == null) {
+            // Without this the patch looks applied while the tabs keep the gradient.
+            return@execute Logger.getLogger(this::class.java.name).warning(
+                "'Classic Home tabs' did not find the Home tab style, and the tabs are not changed"
+            )
+        }
+
+        homeTabStyleMatch.let { match ->
             val styleIndex = match.instructionMatches[3].index
             val styleRegister = match.method.getInstruction<OneRegisterInstruction>(styleIndex).registerA
             match.method.addInstruction(styleIndex + 1, "const/16 v$styleRegister, 0x0")
