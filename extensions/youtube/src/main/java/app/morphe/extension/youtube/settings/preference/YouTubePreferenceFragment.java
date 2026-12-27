@@ -52,6 +52,8 @@ public class YouTubePreferenceFragment extends ToolbarPreferenceFragment {
             intent.removeExtra(YouTubeActivityHook.EXTRA_SCREEN_KEY);
             if (screenKey != null && findPreference(screenKey) instanceof PreferenceScreen screen) {
                 performClick(screen, preferenceScreen);
+                // The framework does not report clicks until the fragment is started.
+                onPreferenceTreeClick(preferenceScreen, screen);
                 // Opened from outside the settings, so closing the screen goes straight back.
                 Dialog dialog = screen.getDialog();
                 if (dialog != null) {
@@ -83,6 +85,8 @@ public class YouTubePreferenceFragment extends ToolbarPreferenceFragment {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == CustomSeekbarThumbPreference.PICK_THUMB_REQUEST_CODE) {
             CustomSeekbarThumbPreference.handleActivityResult(getContext(), resultCode, data);
+        } else if (requestCode == ShortsLikePhotoPreference.PICK_PHOTO_REQUEST_CODE) {
+            ShortsLikePhotoPreference.handleActivityResult(getContext(), resultCode, data);
         }
     }
 }

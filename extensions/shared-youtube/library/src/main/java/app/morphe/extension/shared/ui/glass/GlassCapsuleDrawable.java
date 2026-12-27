@@ -120,8 +120,8 @@ public final class GlassCapsuleDrawable extends Drawable {
         }
 
         /**
-         * @return The ancestor view used to compute the horizontal position of the selected tab,
-         *         or null to use the drawable's host view.
+         * @return The ancestor view used to compute the position of the selected tab, which can be
+         *         outside the drawable's host view, or null to use the drawable's host view.
          */
         @Nullable
         default View getTabCoordinateRoot() {
@@ -134,6 +134,17 @@ public final class GlassCapsuleDrawable extends Drawable {
          *         corners would cut the label, such as a label longer than the labels of the other tabs.
          */
         default boolean getTabLabelBounds(View tab, RectF out) {
+            return false;
+        }
+
+        /**
+         * Draws the whole capsule in place of the drawable, such as with another glass style.
+         *
+         * @param capsule The capsule, in the coordinates of the drawable. If the buttons were moved, it is changed to
+         *                where they are now, as the touch feedback of the buttons is placed in it.
+         * @return If the capsule was drawn. If not, the drawable draws it.
+         */
+        default boolean drawCapsule(GlassCapsuleDrawable drawable, Canvas canvas, RectF capsule) {
             return false;
         }
     }
@@ -155,6 +166,12 @@ public final class GlassCapsuleDrawable extends Drawable {
      */
     private static final float RIM_WIDTH = Dim.dp(1.5f);
     private static final float BEVEL_WIDTH = Dim.dp1;
+    /**
+     * The thin rim of one color, also drawn around the frosted glass of the YouTube player controls and badges.
+     */
+    public static final float UNIFORM_RIM_WIDTH_DP = 0.7f;
+    @ColorInt
+    public static final int UNIFORM_RIM_COLOR = 0x33FFFFFF;
 
     /**
      * The view the drawable is the background of.
@@ -178,6 +195,11 @@ public final class GlassCapsuleDrawable extends Drawable {
     private float rimScale;
 
     /**
+     * If the rim is a thin line of one color, in place of the rim lit from outside and the dark line inside it.
+     */
+    private boolean uniformRim;
+
+    /**
      * The color the glass is tinted with, such as of the album art, or 0 for the colors of the theme.
      */
     @ColorInt
@@ -189,6 +211,7 @@ public final class GlassCapsuleDrawable extends Drawable {
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bevelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint uniformRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint indicatorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final RectF capsule = new RectF();
@@ -231,6 +254,7 @@ public final class GlassCapsuleDrawable extends Drawable {
         }
     };
     private final RectF scratch = new RectF();
+    private final int[] windowLocation = new int[2];
 
     private int style = STYLE_UNKNOWN;
     private int shadowAlpha;
@@ -312,6 +336,9 @@ public final class GlassCapsuleDrawable extends Drawable {
         rimPaint.setStrokeWidth(RIM_WIDTH);
         bevelPaint.setStyle(Paint.Style.STROKE);
         bevelPaint.setStrokeWidth(BEVEL_WIDTH);
+        uniformRimPaint.setStyle(Paint.Style.STROKE);
+        uniformRimPaint.setStrokeWidth(UNIFORM_RIM_WIDTH_DP * view.getResources().getDisplayMetrics().density);
+        uniformRimPaint.setColor(UNIFORM_RIM_COLOR);
         indicatorPaint.setStyle(Paint.Style.FILL);
 
         indicatorAnimator.setDuration(INDICATOR_ANIMATION_MILLISECONDS);
@@ -366,6 +393,16 @@ public final class GlassCapsuleDrawable extends Drawable {
         this.rimScale = rimScale;
         style = STYLE_UNKNOWN;
         updateStyle();
+    }
+
+    /**
+     * @param uniformRim If the rim is a thin line of one color, in place of the rim lit from outside. It has the
+     *                   same color with every theme and rim scale, but a rim scale of 0 still draws no rim.
+     */
+    public void setUniformRim(boolean uniformRim) {
+        if (this.uniformRim == uniformRim) return;
+        this.uniformRim = uniformRim;
+        invalidateSelf();
     }
 
     /**
@@ -547,11 +584,49 @@ public final class GlassCapsuleDrawable extends Drawable {
         fillPaint.setColor(fillOverBlur && tintColor == 0 ? Color.TRANSPARENT : fillColor);
     }
 
+    public View getView() {
+        return view;
+    }
+
+    /**
+     * @return The blurred background of the app, or null if the app gave the bar a plain color.
+     */
+    @Nullable
+    public Drawable getAppBackground() {
+        return appBackground;
+    }
+
+    /**
+     * @return The color around the capsule over a dark player. The player is always dark, so it is black
+     *         if the app gave none.
+     */
+    @ColorInt
+    public int getDarkPlayerBarColor() {
+        return darkPlayerBarColor != 0 ? darkPlayerBarColor : Color.BLACK;
+    }
+
+    public float getOpacityScale() {
+        return opacityScale;
+    }
+
+    public float getRimScale() {
+        return rimScale;
+    }
+
+    /**
+     * @return The color the glass is tinted with, or 0 for the colors of the theme.
+     */
+    @ColorInt
+    public int getTintColor() {
+        return tintColor;
+    }
+
     @Override
     public void draw(@NonNull Canvas canvas) {
         try {
             host.getCapsule(getBounds(), capsule);
             if (capsule.width() <= 0 || capsule.height() <= 0) return;
+            if (host.drawCapsule(this, canvas, capsule)) return;
 
             final float radius = host.getCornerRadius(capsule);
             updateShaders();
@@ -561,7 +636,7 @@ public final class GlassCapsuleDrawable extends Drawable {
             // The bar keeps the color the app gives it over the player, such as a dark theme color,
             // or black, as the player is always dark.
             if (style == STYLE_DARK_PLAYER && !host.isOverVideo()) {
-                host.drawDarkPlayerBar(canvas, getBounds(), darkPlayerBarColor != 0 ? darkPlayerBarColor : Color.BLACK);
+                host.drawDarkPlayerBar(canvas, getBounds(), getDarkPlayerBarColor());
             }
 
             // Soft shadow below the capsule.
@@ -612,22 +687,33 @@ public final class GlassCapsuleDrawable extends Drawable {
 
             if (rimScale <= 0) return;
 
-            // The dark line inside the rim, with corners that follow the capsule.
-            final float bevelInset = RIM_WIDTH + BEVEL_WIDTH / 2;
-            scratch.set(capsule);
-            scratch.inset(bevelInset, bevelInset);
-            final float bevelRadius = Math.max(0, radius - bevelInset);
-            canvas.drawRoundRect(scratch, bevelRadius, bevelRadius, bevelPaint);
+            if (uniformRim) {
+                drawEdgeLine(canvas, radius, uniformRimPaint.getStrokeWidth() / 2, uniformRimPaint);
+                return;
+            }
+
+            // The dark line inside the rim.
+            drawEdgeLine(canvas, radius, RIM_WIDTH + BEVEL_WIDTH / 2, bevelPaint);
 
             // The rim lit from outside, brighter at the top.
-            scratch.set(capsule);
-            scratch.inset(RIM_WIDTH / 2, RIM_WIDTH / 2);
-            final float rimRadius = Math.max(0, radius - RIM_WIDTH / 2);
-            canvas.drawRoundRect(scratch, rimRadius, rimRadius, rimPaint);
-            canvas.drawRoundRect(scratch, rimRadius, rimRadius, strokePaint);
+            drawEdgeLine(canvas, radius, RIM_WIDTH / 2, rimPaint);
+            drawEdgeLine(canvas, radius, RIM_WIDTH / 2, strokePaint);
         } catch (Exception ex) {
             Logger.printException(() -> "Glass navigation bar draw failure", ex);
         }
+    }
+
+    /**
+     * Draws a line inside the capsule, with corners that follow the capsule.
+     *
+     * @param radius The corner radius of the capsule.
+     * @param inset  The room between the edge of the capsule and the middle of the line.
+     */
+    private void drawEdgeLine(Canvas canvas, float radius, float inset, Paint paint) {
+        scratch.set(capsule);
+        scratch.inset(inset, inset);
+        final float lineRadius = Math.max(0, radius - inset);
+        canvas.drawRoundRect(scratch, lineRadius, lineRadius, paint);
     }
 
     private void drawIndicator(Canvas canvas) {
@@ -636,10 +722,7 @@ public final class GlassCapsuleDrawable extends Drawable {
         View tab = host.getSelectedTabView();
         if (tab == null || tab.getVisibility() != View.VISIBLE || tab.getWidth() <= 0) return;
 
-        // The position of the tab inside the navigation bar or common container.
-        View root = host.getTabCoordinateRoot();
-        View coordinates = root != null ? root : view;
-        final float tabLeft = GlassNavigationBarLayout.getLeftIn(tab, coordinates);
+        final float tabLeft = getTabLeft(tab);
         if (Float.isNaN(tabLeft)) return;
 
         final float indicatorTop = Math.max(capsule.top, host.getIndicatorTop(capsule));
@@ -647,7 +730,7 @@ public final class GlassCapsuleDrawable extends Drawable {
         // The corners follow the corners of the capsule, half the height with a round capsule.
         final float radius = getIndicatorRadius(host.getCornerRadius(capsule), scratch.height());
         if (host.getTabLabelBounds(tab, labelBounds)) {
-            labelBounds.offset(tabLeft, GlassNavigationBarLayout.getTopIn(tab, coordinates));
+            labelBounds.offset(tabLeft, getTabTop(tab));
             fitIndicatorToLabel(scratch, radius, labelBounds, INDICATOR_INSET, capsule.left, capsule.right);
         }
         final float targetLeft = scratch.left;
@@ -669,6 +752,37 @@ public final class GlassCapsuleDrawable extends Drawable {
         lastIndicatorLeft = left;
         lastIndicatorRight = right;
         lastIndicatorValid = true;
+    }
+
+    /**
+     * @return The left of the tab in the coordinates of the view, or NaN if the tab is not visible.
+     */
+    private float getTabLeft(View tab) {
+        View root = host.getTabCoordinateRoot();
+        return root == null
+                ? GlassNavigationBarLayout.getLeftIn(tab, view)
+                : GlassNavigationBarLayout.getLeftIn(tab, root) + getOffsetInWindow(root, 0);
+    }
+
+    /**
+     * @return The top of the tab in the coordinates of the view.
+     */
+    private int getTabTop(View tab) {
+        View root = host.getTabCoordinateRoot();
+        return root == null
+                ? GlassNavigationBarLayout.getTopIn(tab, view)
+                : GlassNavigationBarLayout.getTopIn(tab, root) + getOffsetInWindow(root, 1);
+    }
+
+    /**
+     * @param axis 0 for the horizontal, 1 for the vertical position.
+     * @return The position of the other view in the coordinates of the view. Neither has to hold the other.
+     */
+    private int getOffsetInWindow(View other, int axis) {
+        other.getLocationInWindow(windowLocation);
+        final int position = windowLocation[axis];
+        view.getLocationInWindow(windowLocation);
+        return position - windowLocation[axis];
     }
 
     /**
@@ -734,15 +848,13 @@ public final class GlassCapsuleDrawable extends Drawable {
      * @return The corner radius of the indicator, or NaN if the capsule or the button is not laid out.
      */
     public float getButtonIndicator(View button, RectF out) {
-        View root = host.getTabCoordinateRoot();
-        View coordinates = root != null ? root : view;
-        final float buttonLeft = GlassNavigationBarLayout.getLeftIn(button, coordinates);
+        final float buttonLeft = getTabLeft(button);
         if (capsule.isEmpty() || Float.isNaN(buttonLeft)) return Float.NaN;
 
         getIndicatorBounds(buttonLeft, button.getWidth(), capsule,
                 Math.max(capsule.top, host.getIndicatorTop(capsule)), out);
         final float radius = getIndicatorRadius(host.getCornerRadius(capsule), out.height());
-        out.offset(-buttonLeft, -GlassNavigationBarLayout.getTopIn(button, coordinates));
+        out.offset(-buttonLeft, -getTabTop(button));
         return radius;
     }
 

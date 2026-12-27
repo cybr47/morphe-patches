@@ -64,15 +64,33 @@ public final class RememberPlaybackSpeedPatch {
      */
     private static volatile float shortsSelectedPlaybackSpeed = -2.0f;
 
+    /**
+     * The regular video that was loaded when the Shorts player opened, or an empty string if none,
+     * and the speed it played at.
+     */
+    private static String videoIdBeforeShorts = "";
+    private static float playbackSpeedBeforeShorts;
+
     static {
         // The Shorts player does not set a playback speed when a Short starts,
         // so the Shorts speed is set once when the Shorts player opens.
         ShortsPlayerState.getOnChange().addObserver((Boolean isOpen) -> {
             speedmasterActive = false;
             if (isOpen) {
+                // Before the Shorts speed replaces it.
+                videoIdBeforeShorts = VideoInformation.getRegularPlayerVideoId();
+                playbackSpeedBeforeShorts = VideoInformation.getPlaybackSpeed();
                 applyShortsPlaybackSpeed(true);
             } else {
                 shortsSelectedPlaybackSpeed = -2.0f;
+                // A regular video that is resumed is not a new video, and would keep the speed of the last Short.
+                // A video opened from a Short has its own speed.
+                final float speed = playbackSpeedBeforeShorts;
+                if (!videoIdBeforeShorts.isEmpty() && speed != VideoInformation.getPlaybackSpeed()
+                        && videoIdBeforeShorts.equals(VideoInformation.getRegularPlayerVideoId())) {
+                    Logger.printDebug(() -> "Shorts closed, restoring video speed " + speed);
+                    VideoInformation.changePlaybackSpeed(speed);
+                }
             }
         });
 
@@ -150,7 +168,8 @@ public final class RememberPlaybackSpeedPatch {
                 }
             }
 
-            if (VideoInformation.isLiveStream()) {
+            // A speed held or locked with the Shorts speed lock is kept.
+            if (VideoInformation.isLiveStream() || ShortsSpeedLockPatch.getHeldSpeed() > 0) {
                 return;
             }
             shortsPlaybackSpeed = speed;
@@ -170,7 +189,8 @@ public final class RememberPlaybackSpeedPatch {
      */
     public static void onLiveStreamChanged(boolean isLive) {
         try {
-            if (!isLive || getShortsSessionSpeed() <= 0 || !ShortsPlayerState.isOpen()) {
+            if (!isLive || !ShortsPlayerState.isOpen()
+                    || (getShortsSessionSpeed() <= 0 && ShortsSpeedLockPatch.getHeldSpeed() <= 0)) {
                 return;
             }
 
@@ -362,6 +382,13 @@ public final class RememberPlaybackSpeedPatch {
         try {
             if (!ShortsPlayerState.isOpen() || VideoInformation.isLiveStream()) {
                 return playbackSpeed;
+            }
+            // The side of the Short is held, or the speed of the hold is locked.
+            final float heldSpeed = ShortsSpeedLockPatch.getHeldSpeed();
+            if (heldSpeed > 0) {
+                // The player keeps this speed if it closes, and it is then replaced when it opens again.
+                shortsPlaybackSpeed = heldSpeed;
+                return heldSpeed;
             }
             if (speedmasterActive) {
                 // 2.0x, or the custom tap and hold speed.

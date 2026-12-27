@@ -28,6 +28,8 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.google.protobuf.InvalidProtocolBufferException;
+
 import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
@@ -66,8 +68,10 @@ import app.morphe.extension.shared.patches.components.ContextInterface;
 import app.morphe.extension.shared.requests.NetworkReconnect;
 import app.morphe.extension.shared.ui.AfterTextChanged;
 import app.morphe.extension.shared.utils.ActivityLifecycleAdapter;
+import app.morphe.extension.youtube.innertube.ElementTexts.Element;
 import app.morphe.extension.youtube.patches.CopyTextPatch;
 import app.morphe.extension.youtube.patches.VideoInformation;
+import app.morphe.extension.youtube.patches.components.FeedTitleModels;
 import app.morphe.extension.youtube.patches.dearrow.DeArrowBrandingRequest;
 import app.morphe.extension.youtube.patches.dearrow.DeArrowPatch;
 import app.morphe.extension.youtube.patches.dearrow.DeArrowTitleIcon;
@@ -133,6 +137,16 @@ public final class RestoreOriginalTitlesPatch {
     private static final String PLAYER_OVERLAY_IDENTIFIER = "player_overlay_video_heading.e";
 
     /**
+     * Field path of the command that a video card opens when tapped: element, element type, component type,
+     * model, card model, card, command, innertube command.
+     */
+    private static final int[] CARD_COMMAND_PATH = {1, 168777401, 5, 232954548, 18, 4, 169495254};
+    /**
+     * Opens the downloads, relative to {@link #CARD_COMMAND_PATH}.
+     */
+    private static final int DOWNLOADS_ENDPOINT_FIELD = 167315449;
+
+    /**
      * Title of the description panel of the opened video, which is shown with the player.
      */
     private static final String DESCRIPTION_PANEL_TITLE_IDENTIFIER = "video_title_header.e";
@@ -167,6 +181,13 @@ public final class RestoreOriginalTitlesPatch {
     private static final String LOCKUP_IDENTIFIER = "lockup.e";
 
     /**
+     * Notification of the inbox, also of a group ('expandable_inbox_notification.e'). It includes the id
+     * and the thumbnail of a video, but its accessibility label starts with the text of the notification,
+     * such as 'You got 1 like' of a comment, and not with the title of the video.
+     */
+    private static final String NOTIFICATION_IDENTIFIER = "inbox_notification.e";
+
+    /**
      * Messages between the view model of {@link #LOCKUP_IDENTIFIER} and its accessibility label
      * (renderer context, then accessibility context).
      */
@@ -198,6 +219,7 @@ public final class RestoreOriginalTitlesPatch {
             ByteTrieSearch.convertStringsToBytes(
                     "/vi/",
                     "/vi_webp/",
+                    "/vi_lc/", // Localized thumbnails, usually of videos with translated titles.
                     DESCRIPTION_BODY_STATE,
                     PLAYER_OVERLAY_IDENTIFIER,
                     DESCRIPTION_IDENTIFIER,
@@ -219,6 +241,18 @@ public final class RestoreOriginalTitlesPatch {
         @Override
         public boolean isOutdated() {
             return !OriginalTitleRequest.isPending(videoId);
+        }
+    }
+
+    /**
+     * Marks the translated titles shown because the original title failed to fetch. The texts are laid out again
+     * when the title can be fetched again, or was fetched meanwhile, such as for another element.
+     */
+    private record FailedTitleSpan(String videoId) implements LithoRelayoutPatch.RelayoutSpan {
+        @Override
+        public boolean isOutdated() {
+            return !OriginalTitleRequest.isFailed(videoId)
+                    || OriginalTitleRequest.retryRemainingMilliseconds(videoId) == 0;
         }
     }
 
@@ -418,7 +452,7 @@ public final class RestoreOriginalTitlesPatch {
     private static final int MIN_TITLE_LENGTH = 8;
 
     private static final Pattern THUMBNAIL_VIDEO_ID_PATTERN =
-            Pattern.compile("/vi(?:_webp)?/([A-Za-z0-9_-]{11})/");
+            Pattern.compile("/vi(?:_\\w+)?/([A-Za-z0-9_-]{11})/");
 
     /**
      * Entity keys are base64 encoded protos, and can include the video id as field 1 or 2.
@@ -437,6 +471,17 @@ public final class RestoreOriginalTitlesPatch {
             Pattern.compile("^[^\\s|]+\\.[^\\s|]+\\|[0-9a-f]{1,16}$");
 
     private static final Pattern CHANNEL_ID_PATTERN = Pattern.compile("^UC[A-Za-z0-9_-]{22}$");
+
+    /**
+     * The server can send a title with its emojis replaced by the replacement character,
+     * such as the title of a notification. The emojis are the characters outside the BMP.
+     */
+    private static final Pattern DAMAGED_CHARACTERS_PATTERN =
+            Pattern.compile("[\\uFFFD\\x{10000}-\\x{10FFFF}]+");
+    /**
+     * The replacement character, or a surrogate without its pair, which is shown as the replacement character.
+     */
+    private static final Pattern DAMAGED_TEXT_PATTERN = Pattern.compile("[\\uFFFD\\uD800-\\uDFFF]");
 
     private static final Pattern LETTER_PATTERN = Pattern.compile("\\p{L}");
 
@@ -494,10 +539,18 @@ public final class RestoreOriginalTitlesPatch {
             Collections.synchronizedMap(Utils.createSizeRestrictedMap(2000));
 
     /**
-     * Video id -> text found as the title by the layout of the element, such as the title of the opened video,
-     * which is replaced even if no request returns the text, such as a title tested by the uploader.
+     * Text found as the title of the video by the layout of an element. Elements can show different texts
+     * of the same title, such as the title truncated.
      */
-    private static final Map<String, String> layoutTitles =
+    private record LayoutTitle(String videoId, String title) {
+    }
+
+    /**
+     * Text found as the title by the layout of the element, such as the title of the opened video, which is
+     * replaced even if no request returns the text, such as a title tested by the uploader -> if the element
+     * includes the video id, so the title is of the video even if other videos have the same translated title.
+     */
+    private static final Map<LayoutTitle, Boolean> layoutTitles =
             Collections.synchronizedMap(Utils.createSizeRestrictedMap(1000));
 
     /**
@@ -811,6 +864,12 @@ public final class RestoreOriginalTitlesPatch {
                 }
             }
 
+            if (Logger.isDebugEnabled()) {
+                for (ProtoNode node : textNodes) {
+                    logDamagedText("Text received from the server", identifier, node.getText());
+                }
+            }
+
             if (identifier != null) {
                 final boolean isShortsDescription = identifier.startsWith(SHORTS_DESCRIPTION_IDENTIFIER);
                 if (isShortsDescription || identifier.startsWith(DESCRIPTION_IDENTIFIER)) {
@@ -827,6 +886,12 @@ public final class RestoreOriginalTitlesPatch {
                 }
             }
 
+            if (ProtoNode.field(ProtoNode.message(root, CARD_COMMAND_PATH), DOWNLOADS_ENDPOINT_FIELD) != null) {
+                // The Downloads row of the You tab uses the thumbnail of the last downloaded video,
+                // but its title is the name of the page it opens.
+                return bytes;
+            }
+
             Set<String> thumbnailVideoIds = new HashSet<>();
             for (ProtoNode node : textNodes) {
                 addThumbnailVideoIds(node.getText(), thumbnailVideoIds);
@@ -834,13 +899,14 @@ public final class RestoreOriginalTitlesPatch {
             Map<List<ProtoNode>, Set<String>> messageVideoIds = new IdentityHashMap<>();
             findVideoIds(root, thumbnailVideoIds, messageVideoIds);
             String component = identifier == null ? "" : identifier.substring(0, identifier.indexOf('|'));
-            boolean modified = restoreVideoTitles(root, messageVideoIds, component);
+            Supplier<Set<String>> cardTitles = cardTitles(bytes);
+            boolean modified = restoreVideoTitles(root, messageVideoIds, component, cardTitles);
             if (Objects.requireNonNull(messageVideoIds.get(root)).isEmpty()) {
                 // Elements of the opened video that do not include the video id, such as the watch page title.
                 playerComponents.add(component);
                 String videoId = openedVideoId;
                 if (videoId != null) {
-                    modified |= restoreVideoTitle(root, videoId, false, component);
+                    modified |= restoreVideoTitle(root, videoId, false, component, cardTitles);
                 }
             } else {
                 playerComponents.remove(component);
@@ -895,14 +961,44 @@ public final class RestoreOriginalTitlesPatch {
             if (component != null && component.indexOf('|') >= 0) {
                 component = component.substring(0, component.indexOf('|'));
             }
-            return RenderNextElementsPatch.isRenderNextContext(contextInterface)
+            final boolean renderNext = RenderNextElementsPatch.isRenderNextContext(contextInterface);
+            CharSequence shownText = renderNext
                     ? renderNextText(component, text)
                     : restoreText(component, text);
+            if (Logger.isDebugEnabled()) {
+                String engine = renderNext ? "RenderNext" : "Litho";
+                logDamagedText("Text loaded by " + engine, component, text);
+                logDamagedText("Text shown by " + engine, component, shownText);
+            }
+            return shownText;
         } catch (Exception ex) {
             Logger.printException(() -> "onLithoTextLoaded failure", ex);
         }
 
         return text;
+    }
+
+    /**
+     * Logs a text with damaged emojis, to find if the text is damaged by the server, by a request
+     * or by the app. The characters that are not ASCII are logged as their code,
+     * as the log can not show the surrogates without their pair.
+     */
+    static void logDamagedText(String source, @Nullable String component, CharSequence text) {
+        if (!Logger.isDebugEnabled() || !DAMAGED_TEXT_PATTERN.matcher(text).find()) {
+            return;
+        }
+        Logger.printDebug(() -> {
+            StringBuilder builder = new StringBuilder();
+            for (int i = 0, length = text.length(); i < length; i++) {
+                final char c = text.charAt(i);
+                if (c >= ' ' && c < 0x7F) {
+                    builder.append(c);
+                } else {
+                    builder.append(String.format(Locale.ROOT, "\\u%04X", (int) c));
+                }
+            }
+            return "Damaged text. " + source + " component: " + component + " text: " + builder;
+        });
     }
 
     /**
@@ -985,7 +1081,7 @@ public final class RestoreOriginalTitlesPatch {
             // The element does not include the video id. If its text is the title that the watch page shows,
             // it's replaced as the title of the watch page, even if no request verified it.
             String watchVideoId = openedVideoId;
-            if (watchVideoId != null && trimmedText.equals(layoutTitles.get(watchVideoId))) {
+            if (watchVideoId != null && layoutTitles.containsKey(new LayoutTitle(watchVideoId, trimmedText))) {
                 videoIds = Collections.singleton(watchVideoId);
             }
         }
@@ -1016,13 +1112,19 @@ public final class RestoreOriginalTitlesPatch {
                 // unless it's the title of other videos, such as of an element of the opened video
                 // parsed before the new video is loaded.
                 for (String layoutVideoId : videoIds) {
-                    String replacement = trimmedText.equals(layoutTitles.get(layoutVideoId))
-                            && !isTitleOfOtherVideos(trimmedText, layoutVideoId)
-                            ? OriginalTitleRequest.getIfAvailable(layoutVideoId, trimmedText)
-                            : null;
+                    Boolean elementVideoId = layoutTitles.get(new LayoutTitle(layoutVideoId, trimmedText));
+                    if (elementVideoId == null || (!elementVideoId && isTitleOfOtherVideos(trimmedText, layoutVideoId))) {
+                        continue;
+                    }
+                    String replacement = OriginalTitleRequest.getIfAvailable(layoutVideoId, trimmedText);
                     if (replacement != null && !replacement.trim().equals(trimmedText)) {
                         return titleText(translatedText, replacement,
                                 showsThumbnail(component, layoutVideoId) ? layoutVideoId : null);
+                    }
+                }
+                for (String failedVideoId : videoIds) {
+                    if (OriginalTitleRequest.isFailed(failedVideoId)) {
+                        return spannedText(translatedText, translatedText, new FailedTitleSpan(failedVideoId));
                     }
                 }
             }
@@ -1067,7 +1169,10 @@ public final class RestoreOriginalTitlesPatch {
         if (loading) {
             if (!OriginalTitleRequest.isPending(videoId)) {
                 // The title is not replaced.
-                return showsThumbnail ? thumbnailIconText(translatedText, videoId) : translatedText;
+                CharSequence shownText = showsThumbnail ? thumbnailIconText(translatedText, videoId) : translatedText;
+                return OriginalTitleRequest.isFailed(videoId)
+                        ? spannedText(shownText, shownText, new FailedTitleSpan(videoId))
+                        : shownText;
             }
             originalTitle = LOADING_TITLE.toString();
             relayoutWhenFetched(OriginalTitleRequest.fetch(videoId));
@@ -1656,8 +1761,8 @@ public final class RestoreOriginalTitlesPatch {
             while (matcher.find()) {
                 videoIds.add(matcher.group(1));
             }
-        } catch (IllegalArgumentException ex) {
-            Logger.printDebug(() -> "Entity key is not base64: " + key, ex);
+        } catch (IllegalArgumentException ignored) {
+            // Not an entity key, such as the name of an icon. Not logged, as elements include many of them.
         }
     }
 
@@ -2165,23 +2270,68 @@ public final class RestoreOriginalTitlesPatch {
      */
     private static boolean restoreVideoTitles(List<ProtoNode> message,
                                               Map<List<ProtoNode>, Set<String>> messageVideoIds,
-                                              String component) {
+                                              String component, Supplier<Set<String>> cardTitles) {
         Set<String> videoIds = messageVideoIds.get(message);
         if (videoIds == null || videoIds.isEmpty()) {
             return false;
         }
         if (videoIds.size() == 1) {
-            return restoreVideoTitle(message, videoIds.iterator().next(), true, component);
+            return restoreVideoTitle(message, videoIds.iterator().next(), true, component, cardTitles);
         }
 
         boolean modified = false;
         for (ProtoNode node : message) {
             List<ProtoNode> children = node.children;
-            if (children != null) {
-                modified |= restoreVideoTitles(children, messageVideoIds, component);
+            if (children == null) {
+                continue;
+            }
+            Set<String> childVideoIds = messageVideoIds.get(children);
+            if ((childVideoIds == null || childVideoIds.isEmpty()) && isOpenedVideoTitle(children)) {
+                // The title of a Short that links to another video. The title does not include the video id.
+                modified |= restoreVideoTitle(children, findMostUsedVideoId(message, videoIds), false,
+                        component, cardTitles);
+            } else {
+                modified |= restoreVideoTitles(children, messageVideoIds, component, cardTitles);
             }
         }
         return modified;
+    }
+
+    /**
+     * @return If the message includes the title that expands the description.
+     */
+    private static boolean isOpenedVideoTitle(List<ProtoNode> message) {
+        for (ProtoNode node : ProtoNode.textNodes(message)) {
+            if (node.getText().equals(DESCRIPTION_BODY_STATE)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The player of a Short includes the video id of the Short for most of its buttons,
+     * and the video id of a linked video only for the link.
+     *
+     * @return The video id that is the text of the most fields of the message.
+     */
+    private static String findMostUsedVideoId(List<ProtoNode> message, Set<String> videoIds) {
+        List<ProtoNode> textNodes = ProtoNode.textNodes(message);
+        String mostUsedVideoId = null;
+        int mostUses = -1;
+        for (String videoId : videoIds) {
+            int uses = 0;
+            for (ProtoNode node : textNodes) {
+                if (node.getText().equals(videoId)) {
+                    uses++;
+                }
+            }
+            if (uses > mostUses) {
+                mostUses = uses;
+                mostUsedVideoId = videoId;
+            }
+        }
+        return mostUsedVideoId;
     }
 
     /**
@@ -2191,10 +2341,12 @@ public final class RestoreOriginalTitlesPatch {
      * @param elementVideoId If the video id is included in the message. Otherwise, the video
      *                       is the opened video, and only titles of the opened video are found.
      * @param component      Name of the Litho component of the element.
+     * @param cardTitles     Video titles in the models of the cards of the element.
      * @return If the title was replaced, or the element was marked.
      */
     private static boolean restoreVideoTitle(List<ProtoNode> message, String videoId,
-                                             boolean elementVideoId, String component) {
+                                             boolean elementVideoId, String component,
+                                             Supplier<Set<String>> cardTitles) {
         List<ProtoNode> textNodes = ProtoNode.textNodes(message);
         for (ProtoNode node : textNodes) {
             if (node.getText().equals(DESCRIPTION_BODY_STATE)) {
@@ -2203,6 +2355,8 @@ public final class RestoreOriginalTitlesPatch {
                 break;
             }
         }
+        // The models of playlists and mixes have no video title.
+        final boolean isVideoCard = elementVideoId && !cardTitles.get().isEmpty();
         // Texts of the text nodes without the title markers, and the texts that are not empty.
         List<String> nodeTexts = new ArrayList<>(textNodes.size());
         Set<String> texts = new LinkedHashSet<>();
@@ -2210,7 +2364,7 @@ public final class RestoreOriginalTitlesPatch {
             String text = removeTitleMarker(node.getText()).trim();
             // Lists use the thumbnail of the first video, but show the list title, such as a playlist
             // or a mix. Their urls include the list, but not the index of a video in the list.
-            if (text.contains("list=")) {
+            if (!isVideoCard && text.contains("list=")) {
                 try {
                     Uri uri = Uri.parse(text);
                     if (uri.isHierarchical() && uri.getQueryParameter("list") != null
@@ -2227,16 +2381,19 @@ public final class RestoreOriginalTitlesPatch {
             }
         }
 
-        return restoreTitle(textNodes, texts, videoId, component,
+        return restoreTitle(textNodes, texts, videoId, component, elementVideoId,
                 // The title found by the layout of the element, and not only by its text: the title
-                // of the opened video that expands the description, or the title that starts the accessibility label.
+                // of the opened video that expands the description, the title in the model of the card,
+                // or the title that starts the accessibility label.
                 () -> {
                     String layoutTitle = videoId.equals(openedVideoId) ? findOpenedVideoTitle(textNodes, texts) : null;
-                    return layoutTitle == null && elementVideoId
-                            ? findLabeledCandidateTitle(textNodes, texts, component)
-                            : layoutTitle;
+                    if (layoutTitle != null || !elementVideoId) {
+                        return layoutTitle;
+                    }
+                    String cardTitle = findCardTitle(texts, cardTitles.get());
+                    return cardTitle == null ? findLabeledCandidateTitle(textNodes, texts, component) : cardTitle;
                 },
-                () -> findCandidateTitle(textNodes, nodeTexts, texts, videoId, elementVideoId, component),
+                () -> findCandidateTitle(textNodes, nodeTexts, texts, videoId, elementVideoId, component, cardTitles),
                 title -> {
                     if (elementVideoId) {
                         TitleLayouts.confirmTitle(component, videoId, () -> TitleLayouts.fieldPaths(textNodes), nodeTexts, title);
@@ -2249,6 +2406,7 @@ public final class RestoreOriginalTitlesPatch {
      * is verified, the text found as the title is shown as loading.
      *
      * @param texts             Texts of the element that can be the title.
+     * @param elementVideoId    If the video id is included in the element.
      * @param findLayoutTitle   Finds the title by the layout of the element, or null to not find it.
      *                          The title found by the layout is replaced even if no text is verified to be the title.
      * @param findCandidate     Finds the text that can be the title, which is shown as loading until verified.
@@ -2256,7 +2414,8 @@ public final class RestoreOriginalTitlesPatch {
      * @return If the title was replaced, or the element was marked.
      */
     private static boolean restoreTitle(List<ProtoNode> textNodes, Set<String> texts, String videoId,
-                                        String component, @Nullable Supplier<String> findLayoutTitle,
+                                        String component, boolean elementVideoId,
+                                        @Nullable Supplier<String> findLayoutTitle,
                                         Supplier<String> findCandidate,
                                         @Nullable Consumer<String> onTitleVerified) {
         requestVerification(videoId, texts);
@@ -2273,6 +2432,12 @@ public final class RestoreOriginalTitlesPatch {
                     ? Collections.emptyList()
                     : Collections.singletonList(originalVideo.title()));
         }
+        if (Logger.isDebugEnabled()) {
+            for (String text : texts) {
+                logDamagedText("Text of: " + videoId + " found title: " + title
+                        + " verified titles: " + titles, component, text);
+            }
+        }
         if (title == null) {
             // The titles can be verified before the element was parsed, such as for another element
             // of the video, and the element can show the title auto-translated or in another language.
@@ -2284,12 +2449,15 @@ public final class RestoreOriginalTitlesPatch {
                 return false;
             }
             final boolean layoutTitle = findLayoutTitle != null && candidate.equals(findLayoutTitle.get());
-            if (requestCandidateTitle(videoId, texts, candidate, 0) || titles == null) {
+            // Also marked if the original title failed to fetch, such as while the requests are paused,
+            // so the text hook replaces the title when it's fetched again.
+            if (requestCandidateTitle(videoId, texts, candidate, 0) || titles == null
+                    || OriginalTitleRequest.isFailed(videoId)) {
                 if (titles != null) {
                     addPendingTitleTexts(texts, videoId, component);
                 }
                 if (layoutTitle) {
-                    layoutTitles.put(videoId, candidate);
+                    layoutTitles.put(new LayoutTitle(videoId, candidate), elementVideoId);
                 }
                 return markTitle(textNodes, candidate, Collections.emptySet(), videoId);
             }
@@ -2297,7 +2465,7 @@ public final class RestoreOriginalTitlesPatch {
             // The title is not saved as a translated title, as no request verified it.
             // A title of other videos is not replaced, such as the title of the next video of a playlist
             // shown by an element of the opened video parsed before the new video is loaded.
-            String replacement = layoutTitle && !isTitleOfOtherVideos(candidate, videoId)
+            String replacement = layoutTitle && (elementVideoId || !isTitleOfOtherVideos(candidate, videoId))
                     ? OriginalTitleRequest.getIfAvailable(videoId, candidate)
                     : null;
             return replacement != null && !candidate.equals(replacement.trim())
@@ -2329,11 +2497,12 @@ public final class RestoreOriginalTitlesPatch {
     /**
      * The text that can be the title is found in order of reliability: a title seen before
      * for the video, the title of the opened video that expands the description, the title
-     * that starts the accessibility label of the video, or the title at the field path learned
+     * in the model of the card, the title that starts the accessibility label of the video, or the title at the field path learned
      * by {@link TitleLayouts} for the elements without an accessibility label.
      * The opened video title is found before the labeled title, as the element can include
      * other labels that look like a video label, such as the channel label of an artist
      * '@handle, Official Artist Channel' of a Short.
+     * The layout of a notification does not show which text is the title.
      * <p>
      * The text is only shown as loading until the title is verified, so it can be another text,
      * such as the name of a product shown with the video.
@@ -2342,7 +2511,8 @@ public final class RestoreOriginalTitlesPatch {
      */
     @Nullable
     private static String findCandidateTitle(List<ProtoNode> textNodes, List<String> nodeTexts, Set<String> texts,
-                                             String videoId, boolean elementVideoId, String component) {
+                                             String videoId, boolean elementVideoId, String component,
+                                             Supplier<Set<String>> cardTitles) {
         // The longest text that is a title seen before for the video.
         String title = null;
         synchronized (translatedTitles) {
@@ -2354,6 +2524,11 @@ public final class RestoreOriginalTitlesPatch {
                 }
             }
         }
+        if (title == null && component.contains(NOTIFICATION_IDENTIFIER)) {
+            // Only a verified title is replaced.
+            Logger.printDebug(() -> "Notification has no verified title of: " + videoId + " component: " + component);
+            return null;
+        }
         if (title == null && !component.startsWith(SHORTS_TOP_BAR_IDENTIFIER)) {
             title = findOpenedVideoTitle(textNodes, texts);
         }
@@ -2362,7 +2537,10 @@ public final class RestoreOriginalTitlesPatch {
                 return null;
             }
 
-            title = findLabeledCandidateTitle(textNodes, texts, component);
+            title = findCardTitle(texts, cardTitles.get());
+            if (title == null) {
+                title = findLabeledCandidateTitle(textNodes, texts, component);
+            }
             if (title == null) {
                 // The title at the title path learned for the component.
                 List<String> paths = TitleLayouts.fieldPaths(textNodes);
@@ -2382,6 +2560,51 @@ public final class RestoreOriginalTitlesPatch {
             }
         }
         return isChannelName(videoId, title) ? null : title;
+    }
+
+    /**
+     * The model of a card shows which text is the title when the card is loaded for the first time,
+     * so the translated title is never shown while the title is verified.
+     *
+     * @return The video titles in the models of the cards of the element. The element is parsed only if used.
+     */
+    private static Supplier<Set<String>> cardTitles(byte[] bytes) {
+        return new Supplier<>() {
+            @Nullable
+            private Set<String> titles;
+
+            @Override
+            public Set<String> get() {
+                if (titles == null) {
+                    titles = new HashSet<>();
+                    try {
+                        FeedTitleModels.collect(Element.parseFrom(bytes), titles);
+                    } catch (InvalidProtocolBufferException ex) {
+                        Logger.printDebug(() -> "Element is not a card", ex);
+                    }
+                }
+                return titles;
+            }
+        };
+    }
+
+    /**
+     * @return The text of the video that is the title of a card, or null if none or more than one.
+     */
+    @Nullable
+    private static String findCardTitle(Set<String> texts, Set<String> cardTitles) {
+        String title = null;
+        for (String cardTitle : cardTitles) {
+            String text = cardTitle.trim();
+            if (!texts.contains(text) || text.equals(title)) {
+                continue;
+            }
+            if (title != null) {
+                return null;
+            }
+            title = text;
+        }
+        return title;
     }
 
     /**
@@ -2865,7 +3088,8 @@ public final class RestoreOriginalTitlesPatch {
     }
 
     /**
-     * Elements can show the title truncated, such as 'Start of the title...'.
+     * Elements can show the title truncated, such as 'Start of the title...',
+     * or with damaged emojis, which match any emojis of the title.
      *
      * @param titles Titles that the text can be, from {@link #verifiedTitles(String)}.
      * @return The text that is a title seen before for the video or one of the titles,
@@ -2885,8 +3109,15 @@ public final class RestoreOriginalTitlesPatch {
                 continue;
             }
             String normalizedText = normalizeTitle(text);
+            final boolean damagedText = normalizedText.indexOf('\uFFFD') >= 0;
+            if (damagedText) {
+                normalizedText = DAMAGED_CHARACTERS_PATTERN.matcher(normalizedText).replaceAll("\uFFFD");
+            }
             int rank = 0;
             for (String title : normalizedTitles) {
+                if (damagedText) {
+                    title = DAMAGED_CHARACTERS_PATTERN.matcher(title).replaceAll("\uFFFD");
+                }
                 if (normalizedText.equals(title)) {
                     rank = 2;
                     break;
@@ -3013,7 +3244,9 @@ public final class RestoreOriginalTitlesPatch {
             if (videoIdNode != null && isLabelCandidate(title)
                     && isNearby(linkNode, titleNode) && isNearby(linkNode, videoIdNode)) {
                 modified |= restoreTitle(Arrays.asList(videoIdNode, titleNode, linkNode),
-                        Collections.singleton(title), videoIdNode.getText().trim(), component, null, () -> title, null);
+                        Collections.singleton(title), videoIdNode.getText().trim(), component, true,
+                        // The title of the link, between the video id and the id of the link.
+                        () -> title, () -> title, null);
             }
         }
         return modified;

@@ -20,6 +20,29 @@ private const val GET_ACTION_METHOD_CALL = "Landroid/content/Intent;->getAction(
 internal const val IS_POWER_SAVE_MODE_METHOD_CALL = "Landroid/os/PowerManager;->isPowerSaveMode()Z"
 private const val POWER_SAVE_MODE_CHANGED = "android.os.action.POWER_SAVE_MODE_CHANGED"
 
+/**
+ * 21.42+
+ */
+internal object CollapseBehaviorToStringFingerprint : Fingerprint(
+    name = "toString",
+    returnType = "Ljava/lang/String;",
+    filters = listOf(
+        string("CollapseBehavior{backgroundColor="),
+        string(", iconColor="),
+        string(", headerVerticalOffset=")
+    )
+)
+
+/**
+ * How the top bar changes while the header of the page is scrolled. The first parameters are
+ * the background color, the title color, the icon color and the vertical offset of the header.
+ */
+internal object CollapseBehaviorConstructorFingerprint : Fingerprint(
+    classFingerprint = CollapseBehaviorToStringFingerprint,
+    name = "<init>",
+    parameters = listOf("I", "I", "I", "I", "F", "F", "F", "F", "Z", "Ljava/lang/String;", "Z")
+)
+
 internal object AmbientModeFeatureFlagFingerprint : Fingerprint(
     filters = listOf(
         anyInstruction(
@@ -335,5 +358,24 @@ internal object BackgroundPromoBindFingerprint : Fingerprint(
     filters = listOf(
         methodCall(smali = "Landroid/view/ViewGroup;->removeAllViews()V"),
         methodCall(smali = "Landroid/view/ViewGroup;->setBackgroundColor(I)V")
+    )
+)
+
+/**
+ * Called by the app for its copies of the surface of the player, except the one for Google Lens.
+ */
+internal object CopySurfaceFingerprint : Fingerprint(
+    returnType = "V",
+    parameters = listOf(
+        "Landroid/view/Surface;",
+        "Landroid/graphics/Bitmap;",
+        "Landroid/view/PixelCopy\$OnPixelCopyFinishedListener;",
+        "Landroid/os/Handler;"
+    ),
+    filters = listOf(
+        methodCall(
+            smali = "Landroid/view/PixelCopy;->request(Landroid/view/Surface;Landroid/graphics/Bitmap;" +
+                    "Landroid/view/PixelCopy\$OnPixelCopyFinishedListener;Landroid/os/Handler;)V"
+        )
     )
 )

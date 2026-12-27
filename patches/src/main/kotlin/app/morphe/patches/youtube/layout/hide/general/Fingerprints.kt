@@ -727,9 +727,23 @@ internal object ActionBarMenuBuilderFingerprint : Fingerprint(
         methodCall(smali = "Landroid/util/SparseArray;->size()I"),
         methodCall(smali = "Landroid/view/MenuInflater;->inflate(ILandroid/view/Menu;)V"),
         methodCall(smali = "Landroid/view/Menu;->add(IIILjava/lang/CharSequence;)Landroid/view/MenuItem;"),
-        // The titles of the items added without a title are set after all the items are added.
+        // The titles of the items added without a title are set after all the items are added,
+        // and so is if an item is a button of the toolbar.
         methodCall(smali = "Landroid/view/Menu;->getItem(I)Landroid/view/MenuItem;"),
         opcode(Opcode.RETURN_VOID)
+    )
+)
+
+/**
+ * Item of the menu of a toolbar.
+ */
+internal object ToolbarMenuItemSetShowAsActionFingerprint : Fingerprint(
+    name = "setShowAsAction",
+    returnType = "V",
+    parameters = listOf("I"),
+    filters = listOf(
+        string("SHOW_AS_ACTION_ALWAYS, SHOW_AS_ACTION_IF_ROOM, and SHOW_AS_ACTION_NEVER are mutually exclusive."),
+        fieldAccess(opcode = Opcode.IPUT, definingClass = "this", type = "I")
     )
 )
 
@@ -1095,6 +1109,129 @@ internal object LiveChatControllerStartFingerprint : Fingerprint(
             location = MatchAfterWithin(6)
         ),
         methodCall(definingClass = "Ljava/lang/String;", name = "equals", location = MatchAfterWithin(10))
+    )
+)
+
+/**
+ * Requests the chat of a continuation, when the live chat starts or its chat filter is changed.
+ * The last match is the field that tells if the first response is still awaited.
+ */
+internal object LiveChatControllerRequestFingerprint : Fingerprint(
+    classFingerprint = LiveChatControllerStartFingerprint,
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL, AccessFlags.DECLARED_SYNCHRONIZED),
+    returnType = "V",
+    parameters = listOf("L"),
+    filters = listOf(
+        methodCall(smali = "Ljava/util/Collections;->singletonList(Ljava/lang/Object;)Ljava/util/List;"),
+        fieldAccess(opcode = Opcode.IPUT, definingClass = "this", type = "I"),
+        // Requests the chat, unless the same request is in progress.
+        fieldAccess(opcode = Opcode.IGET_OBJECT, definingClass = "this", location = MatchAfterWithin(5)),
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            returnType = "V",
+            parameters = listOf("L"),
+            location = MatchAfterImmediately()
+        ),
+        fieldAccess(
+            opcode = Opcode.IPUT_BOOLEAN,
+            definingClass = "this",
+            location = MatchAfterImmediately()
+        )
+    )
+)
+
+/**
+ * Resumes a paused live chat with the continuations of its last response, which the last match reads.
+ */
+internal object LiveChatControllerResumeFingerprint : Fingerprint(
+    classFingerprint = LiveChatControllerStartFingerprint,
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL, AccessFlags.DECLARED_SYNCHRONIZED),
+    returnType = "V",
+    parameters = listOf(),
+    filters = listOf(
+        fieldAccess(opcode = Opcode.IGET, definingClass = "this", type = "I"),
+        // The state of a paused chat.
+        literal(2, location = MatchAfterImmediately()),
+        opcode(Opcode.IF_EQ, location = MatchAfterImmediately()),
+        fieldAccess(opcode = Opcode.IGET_OBJECT, definingClass = "this", type = "Ljava/util/List;")
+    )
+)
+
+/**
+ * Pauses a started live chat. The responses of a paused live chat are dropped.
+ */
+internal object LiveChatControllerPauseFingerprint : Fingerprint(
+    classFingerprint = LiveChatControllerStartFingerprint,
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL, AccessFlags.DECLARED_SYNCHRONIZED),
+    returnType = "V",
+    parameters = listOf(),
+    filters = listOf(
+        fieldAccess(opcode = Opcode.IGET, definingClass = "this", type = "I"),
+        // The state of a started chat.
+        literal(1, location = MatchAfterImmediately()),
+        // The state of a paused chat.
+        literal(2, location = MatchAfterWithin(5)),
+        fieldAccess(opcode = Opcode.IPUT, definingClass = "this", type = "I", location = MatchAfterImmediately())
+    )
+)
+
+/**
+ * Stops the live chat and clears its messages.
+ */
+internal object LiveChatControllerStopFingerprint : Fingerprint(
+    classFingerprint = LiveChatControllerStartFingerprint,
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = listOf("Z"),
+    filters = listOf(
+        fieldAccess(opcode = Opcode.IPUT_OBJECT, definingClass = "this", type = "Ljava/util/List;"),
+        fieldAccess(opcode = Opcode.IPUT, definingClass = "this", type = "I")
+    )
+)
+
+/**
+ * Shows the messages of a response that was not dropped.
+ */
+internal object LiveChatControllerResponseFingerprint : Fingerprint(
+    classFingerprint = LiveChatControllerStartFingerprint,
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = listOf("L"),
+    filters = listOf(
+        fieldAccess(opcode = Opcode.IPUT_OBJECT, definingClass = "this", type = "Ljava/util/List;")
+    )
+)
+
+/**
+ * Shows an error message with a retry button in the live chat.
+ */
+internal object LiveChatControllerErrorFingerprint : Fingerprint(
+    classFingerprint = LiveChatControllerStartFingerprint,
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = listOf("Ljava/lang/CharSequence;", "Ljava/lang/Runnable;")
+)
+
+/**
+ * Starts the live chat when its panel is shown, unless the panel already shows the same chat and
+ * the live chat controller is not stopped, which the last match checks.
+ */
+internal fun liveChatPanelStartFingerprint(controllerType: String) = Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = listOf("L"),
+    filters = listOf(
+        methodCall(
+            opcode = Opcode.INVOKE_STATIC,
+            parameters = listOf("Ljava/lang/Object;", "Ljava/lang/Object;"),
+            returnType = "Z"
+        ),
+        methodCall(
+            definingClass = controllerType,
+            parameters = listOf(),
+            returnType = "Z",
+            location = MatchAfterWithin(5)
+        )
     )
 )
 

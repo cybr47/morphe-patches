@@ -12,7 +12,10 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.patch
+import app.morphe.patches.shared.misc.settings.preference.EXPLAINED_LIST_PREFERENCE
+import app.morphe.patches.shared.misc.settings.preference.ListPreference
 import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
+import app.morphe.patches.shared.misc.settings.preference.noTitleUnsortedPreferenceCategory
 import app.morphe.patches.youtube.layout.buttons.navigation.translucentNavigationBarFeatureFlagsPatch
 import app.morphe.patches.youtube.misc.engagement.engagementPanelHookPatch
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
@@ -33,6 +36,7 @@ import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.WideLiteralInstruction
 
 private const val EXTENSION_CLASS = "Lapp/morphe/extension/youtube/patches/HideStatusBarPatch;"
 
@@ -55,9 +59,14 @@ val hideStatusBarPatch = patch(
 
     execute {
         PreferenceScreen.APPEARANCE.addPreferences(
-            SwitchPreference("morphe_hide_status_bar", summary = true),
-            SwitchPreference("morphe_hide_status_bar_tabletop", summary = true),
-            SwitchPreference("morphe_hide_status_bar_avoid_cutout", summary = true)
+            noTitleUnsortedPreferenceCategory(
+                ListPreference(
+                    "morphe_hide_status_bar_mode",
+                    titleKey = "morphe_hide_status_bar_title",
+                    tag = EXPLAINED_LIST_PREFERENCE
+                ),
+                SwitchPreference("morphe_hide_status_bar_avoid_cutout", summary = true)
+            )
         )
 
         // https://github.com/MorpheApp/morphe-patches/issues/2969
@@ -78,10 +87,41 @@ val hideStatusBarPatch = patch(
                 )
             }
 
-            // The status bar color that follows the scrolling top bar needs the edge to edge top bar.
-            // The same flag makes the top bar transparent, which the gradient at the top of the 'You' tab
-            // goes on below, so it is left on where the edge to edge top bar can't be turned off.
             if (is_21_35_or_greater) {
+                // The pages have their own flag to be laid out edge to edge. Read before the edge to edge
+                // top bar flag, with the same call, so the extension knows if the account has only one of them.
+                EdgeToEdgeTopBarFeatureFlagFingerprint.matchAll().forEach { match ->
+                    match.method.apply {
+                        findInstructionIndicesReversedOrThrow {
+                            (this as? WideLiteralInstruction)?.wideLiteral == EDGE_TO_EDGE_TOP_BAR_FEATURE_FLAG
+                        }.forEach { literalIndex ->
+                            val flagRegister = getInstruction<OneRegisterInstruction>(literalIndex).registerA
+                            // A few methods load the flag far from the call. They are skipped, other methods read it as well.
+                            val callIndex = (literalIndex + 1..literalIndex + 2).firstOrNull { index ->
+                                val call = getInstruction(index)
+                                call.opcode == Opcode.INVOKE_VIRTUAL
+                                        && (call as FiveRegisterInstruction).registerD == flagRegister
+                            } ?: return@forEach
+
+                            val call = getInstruction<FiveRegisterInstruction>(callIndex)
+                            val callMethod = getInstruction<ReferenceInstruction>(callIndex).reference
+                            addInstructions(
+                                callIndex,
+                                """
+                                    const-wide/32 v$flagRegister, $EDGE_TO_EDGE_PAGES_FEATURE_FLAG
+                                    invoke-virtual { v${call.registerC}, v${call.registerD}, v${call.registerE}, v${call.registerF} }, $callMethod
+                                    move-result v$flagRegister
+                                    invoke-static { v$flagRegister }, $EXTENSION_CLASS->setEdgeToEdgePages(Z)V
+                                    const-wide/32 v$flagRegister, $EDGE_TO_EDGE_TOP_BAR_FEATURE_FLAG
+                                """
+                            )
+                        }
+                    }
+                }
+
+                // The status bar color that follows the scrolling top bar needs the edge to edge top bar.
+                // The same flag makes the top bar transparent, which the gradient at the top of the 'You' tab
+                // goes on below, so it is left on where the edge to edge top bar can't be turned off.
                 StatusBarScrollColorFeatureFlagFingerprint.matchAll().forEach {
                     it.method.insertLiteralOverride(
                         it.instructionMatches.first().index,

@@ -20,7 +20,6 @@ import app.morphe.patches.shared.layout.returnyoutubedislike.hookLikeDislikeButt
 import app.morphe.patches.shared.layout.returnyoutubedislike.hookVoteRequests
 import app.morphe.patches.shared.layout.returnyoutubedislike.returnYouTubeDislikePreferences
 import app.morphe.patches.shared.misc.settings.preference.ListPreference
-import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.shared.misc.proto.hookElement
 import app.morphe.patches.shared.misc.textcomponent.hookLithoSpannableString
 import app.morphe.patches.shared.misc.textcomponent.lithoSpannableStringPatch
@@ -46,6 +45,7 @@ import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
 import app.morphe.patches.youtube.video.videoid.hookPlayerResponseVideoId
 import app.morphe.patches.youtube.video.videoid.hookVideoId
 import app.morphe.patches.youtube.video.videoid.videoIdPatch
+import app.morphe.util.setExtensionIsPatchIncluded
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
@@ -86,11 +86,12 @@ val returnYouTubeDislikePatch = patch(
     execute {
         PreferenceScreen.RETURN_YOUTUBE_DISLIKE.addPreferences(
             *returnYouTubeDislikePreferences(
-                SwitchPreference("morphe_ryd_feed_like_count"),
-                SwitchPreference("morphe_ryd_feed_like_ratio"),
+                ListPreference("morphe_ryd_feed_likes"),
                 ListPreference("morphe_ryd_feed_counts_position")
             )
         )
+
+        setExtensionIsPatchIncluded(EXTENSION_CLASS)
 
         // region Inject newVideoLoaded event handler to update dislikes when a new video is loaded.
 
@@ -165,7 +166,7 @@ val returnYouTubeDislikePatch = patch(
         }
 
         // Finds the like counts of the player, and replaces the text shown for hidden likes
-        // when Force RenderNext draws the button with RenderNext.
+        // when Force RenderNext draws the button with RenderNext. Empties them with 'Hide like count'.
         hookEntityPayload("$EXTENSION_CLASS->onLikeCountLoaded")
 
         // Adds a dislikes row to the 'Video details' section of the description.

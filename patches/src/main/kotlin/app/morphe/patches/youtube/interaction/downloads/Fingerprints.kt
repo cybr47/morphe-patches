@@ -166,6 +166,43 @@ internal fun offlinePlaybackEntryLegacyFingerprint(workerType: String) = Fingerp
 )
 
 /**
+ * Returns the saved playlist of a playlist ID with its videos, or the Downloads list.
+ */
+internal object SavedPlaylistVideosFingerprint : Fingerprint(
+    returnType = "Landroid/util/Pair;",
+    parameters = listOf(),
+    filters = listOf(
+        methodCall(smali = "Landroid/text/TextUtils;->isEmpty(Ljava/lang/CharSequence;)Z"),
+        // Playlists of the store of the account.
+        methodCall(opcode = Opcode.INVOKE_INTERFACE, parameters = listOf(), returnType = "L"),
+        opcode(Opcode.MOVE_RESULT_OBJECT, location = MatchAfterImmediately()),
+        // Saved playlist of the playlist ID, or null if it's not saved.
+        methodCall(
+            opcode = Opcode.INVOKE_INTERFACE,
+            parameters = listOf("Ljava/lang/String;"),
+            returnType = "L",
+            location = MatchAfterImmediately()
+        ),
+        methodCall(
+            opcode = Opcode.INVOKE_INTERFACE,
+            parameters = listOf("Ljava/lang/String;"),
+            returnType = "Ljava/util/List;"
+        ),
+        string(DOWNLOADS_PLAYLIST_ID)
+    )
+)
+
+/**
+ * Matched against the method that returns the Downloads entry of a video ID,
+ * for the store of the current account.
+ */
+internal fun offlineStoreGetterFingerprint(storeType: String) = Fingerprint(
+    filters = listOf(
+        methodCall(definingClass = "this", parameters = listOf(), returnType = storeType)
+    )
+)
+
+/**
  * Copies the position of a Downloads entry to the playback position record (entity type 76).
  */
 internal fun offlineDownloadPositionCopyFingerprint(entryType: String) = Fingerprint(
@@ -219,9 +256,10 @@ internal fun localDirectorLoadFingerprint(playerResponseModelType: String, descr
     classFingerprint = ChannelInformationFingerprint,
     returnType = "V",
     parameters = listOf(playerResponseModelType, descriptorType),
+    // Not a filter, as the exception is before the call in some versions, such as 21.40.
+    strings = listOf("loadVideo() called on LocalDirector in wrong state"),
     filters = listOf(
-        methodCall(definingClass = "this", parameters = listOf("L", descriptorType), returnType = "V"),
-        string("loadVideo() called on LocalDirector in wrong state")
+        methodCall(definingClass = "this", parameters = listOf("L", descriptorType), returnType = "V")
     )
 )
 
@@ -244,8 +282,16 @@ internal fun localDirectorLoadPlayerFingerprint(loadTargetType: String, playerRe
  * Matched against the method that loads the player response,
  * for the first write of the start time and the call that starts playback.
  */
-internal fun localDirectorStartPlaybackFingerprint(playerType: String) = Fingerprint(
+internal fun localDirectorStartPlaybackFingerprint(descriptorType: String, playerType: String) = Fingerprint(
     filters = listOf(
+        // Start time the playback was requested with, such as of a link with a timestamp.
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            definingClass = descriptorType,
+            parameters = listOf(),
+            returnType = "J"
+        ),
+        opcode(Opcode.MOVE_RESULT_WIDE, location = MatchAfterImmediately()),
         anyInstruction(
             // Start time setter.
             methodCall(opcode = Opcode.INVOKE_STATIC, parameters = listOf(playerType, "J"), returnType = "V"),
@@ -385,6 +431,52 @@ internal object SyncOfflinePlaylistsRunnableFingerprint : Fingerprint(
     returnType = "V",
     parameters = listOf(),
     filters = syncOfflinePlaylistFilters
+)
+
+/**
+ * Asks the server now which saved playlists changed, and syncs the changed playlists.
+ * Matches both schedulers of the app, which a server flag picks from.
+ */
+internal object CheckOfflinePlaylistsNowFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = listOf("Ljava/lang/String;"), // Identity of the account
+    filters = listOf(
+        string("forceSync"),
+        string("offline_pas", StringComparisonType.STARTS_WITH)
+    )
+)
+
+/**
+ * Checks the saved playlists, and syncs the playlists that changed for the server, or all playlists.
+ */
+internal object SyncOfflinePlaylistsCheckFingerprint : Fingerprint(
+    returnType = "I",
+    parameters = listOf(
+        "Ljava/lang/String;", // Identity of the account
+        "L",
+        "Z" // If all playlists are synced
+    ),
+    filters = listOf(
+        string("[Offline] PlaylistSyncCheckRequest failed")
+    )
+)
+
+/**
+ * Schedules the next check of the saved playlists with the interval of the server,
+ * when the saved videos of an account are loaded. Matches both schedulers of the app.
+ */
+internal object ScheduleOfflinePlaylistsCheckFingerprint : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    parameters = listOf("Ljava/lang/String;"), // Identity of the account
+    filters = listOf(
+        string("offline_pas", StringComparisonType.STARTS_WITH),
+        methodCall(
+            parameters = listOf("Ljava/lang/String;"),
+            returnType = "J"
+        )
+    )
 )
 
 /**

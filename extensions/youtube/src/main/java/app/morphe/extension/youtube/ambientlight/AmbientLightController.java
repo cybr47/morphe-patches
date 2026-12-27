@@ -359,6 +359,8 @@ public final class AmbientLightController {
     private static final int[] windowHoles = new int[8];
     private static final int[] windowBands = new int[6];
     private static final Rect windowHoleBounds = new Rect();
+    private static final Paint copiedLightPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+    private static final Rect copiedLightBounds = new Rect();
     /** The newest light, for the window. Written by the worker thread. */
     @Nullable
     private static volatile Bitmap newestLightBitmap;
@@ -481,7 +483,7 @@ public final class AmbientLightController {
     private static final Runnable windowLightRunnable = AmbientLightController::showNewestLight;
 
     /**
-     * Drawables that keep their color until they are mounted in the window of the watch page.
+     * Drawables that keep their color until they are mounted in the watch page.
      * Main thread.
      */
     private static final Map<Drawable, Boolean> pendingDrawables = new WeakHashMap<>();
@@ -530,11 +532,23 @@ public final class AmbientLightController {
         final int feedGlowColor = PageAmbientColors.getLithoColor(drawable, color);
         if (feedGlowColor != color) return feedGlowColor;
 
-        if (!seeThrough) return color;
+        if (!ENABLED) return color;
 
         try {
+            // The colors of the page are not known before the first video is opened.
+            if (pageColor == 0) updatePageColors();
             final int replacement = AmbientLightMath.seeThroughColor(color, pageColor, appPageColor);
             if (replacement == color) return color;
+            if (!Utils.isCurrentlyOnMainThread()) {
+                mainHandler.post(() -> pendingDrawables.put(drawable, Boolean.TRUE));
+                return color;
+            }
+            if (!seeThrough) {
+                // Litho can mount the drawable again in the watch page, as one of the comments of a feed card
+                // in the comment box of the video, and does not choose its color again if its bounds are the same.
+                pendingDrawables.put(drawable, Boolean.TRUE);
+                return color;
+            }
             Rect bounds = drawable.getBounds();
             View host = getDrawableView(drawable);
             if (replacement == 0 && bounds.width() < maxButtonWidth(host) && bounds.height() < buttonMaxHeight) {
@@ -582,7 +596,7 @@ public final class AmbientLightController {
                 return color;
             }
             View view = RenderNextElementsPatch.getBackgroundView(unit);
-            if (view == null || Looper.myLooper() != Looper.getMainLooper()) return color;
+            if (view == null || !Utils.isCurrentlyOnMainThread()) return color;
             if (!seeThrough) {
                 PageAmbientColors.keepRenderNextColor(unit);
                 return color;
@@ -936,18 +950,18 @@ public final class AmbientLightController {
                 changed.add(drawable);
             }
         }
-        // Drawables that are mounted in another window keep their own color. A drawable can
-        // stay in a view that has left the window, as the comments closed with the back button,
-        // and it waits for that view to be in a window again.
+        // Drawables that are mounted elsewhere, such as in the feed or the window of a flyout menu, keep
+        // their own color, and wait as Litho can mount them in the watch page later. A drawable can
+        // also stay in a view that has left the window, as the comments closed with the back button.
         for (Iterator<Drawable> iterator = pendingDrawables.keySet().iterator(); iterator.hasNext(); ) {
             Drawable drawable = iterator.next();
             View host = getDrawableView(drawable);
-            if (host == null || !host.isAttachedToWindow()) continue;
-            iterator.remove();
-            if (host.getRootView() == root) {
-                if (changed == null) changed = new ArrayList<>(4);
-                changed.add(drawable);
+            if (host == null || !isInWatchPage(host)) {
+                continue;
             }
+            iterator.remove();
+            if (changed == null) changed = new ArrayList<>(4);
+            changed.add(drawable);
         }
 
         if (changed == null) return;
@@ -1458,7 +1472,7 @@ public final class AmbientLightController {
                 onCaptureFailed();
                 return;
             }
-            PixelCopy.request(video, bitmap, result -> {
+            VideoSurfaces.requestCopy(video.getHolder().getSurface(), bitmap, result -> {
                 if (result == PixelCopy.SUCCESS) {
                     // The next capture is a second away after failed ones, as while a video loads.
                     if (captureFailures.getAndSet(0) >= CAPTURE_FAILURES_BEFORE_BACKOFF) {
@@ -1816,6 +1830,45 @@ public final class AmbientLightController {
         } catch (Exception ex) {
             Logger.printException(() -> "syncWindowBitmap failure", ex);
         }
+    }
+
+    /**
+     * Main thread. Gets the light that the surface shows now for {@link #drawSurfaceLight(Canvas)}.
+     *
+     * @param onChanged Called on the main thread if it is not the light that was drawn there before.
+     */
+    public static void copySurfaceLight(Runnable onChanged) {
+        if (!active || veiled) return;
+        final int version = newestLightBitmapVersion;
+        worker.get().post(() -> {
+            try {
+                Layout current = litLayout;
+                if (current == null || lightVersion == 0) return;
+                ensureLightBitmap(current.gridHeight());
+                if (newestLightBitmapVersion != version) mainHandler.post(onChanged);
+            } catch (Exception ex) {
+                Logger.printException(() -> "copySurfaceLight failure", ex);
+            }
+        });
+    }
+
+    /**
+     * Main thread. Draws the light of the surface under the window, for a copy of the window. Draws nothing while the
+     * window shows the light, as the copy then has it.
+     *
+     * @param canvas A canvas that starts where the window starts, filled with the page color.
+     */
+    public static void drawSurfaceLight(Canvas canvas) {
+        View root = rootRef.get();
+        Bitmap bitmap = newestLightBitmap;
+        if (!active || veiled || !pageCleared || root == null || bitmap == null
+                || bitmap.getHeight() != gridHeight(root)) {
+            return;
+        }
+        final float shown = shownStrength() / (float) FULL_STRENGTH;
+        copiedLightPaint.setAlpha(Math.round(255 * shown * (1 - shownCover(shown))));
+        copiedLightBounds.set(0, 0, root.getWidth(), root.getHeight());
+        canvas.drawBitmap(bitmap, null, copiedLightBounds, copiedLightPaint);
     }
 
     /**

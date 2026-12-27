@@ -44,6 +44,8 @@ Second \"item\" text"</string>
   <!-- interaction.hapticfeedback.disableHapticFeedbackPatch -->
   <!-- interaction.holdgesture.holdGesturePatch -->
   <!-- interaction.keyboard.keyboardShortcutsPatch -->
+  <!-- interaction.livecalendar.liveStreamCalendarPatch -->
+  <!-- 'Notify me' should be translated using the same localized wording YouTube displays for the button of an upcoming live stream. -->
   <!-- interaction.loop.loopCountPatch -->
   <!-- interaction.loop.loopVideoButtonPatch -->
   <!-- interaction.loop.loopVideoPatch -->
@@ -216,6 +218,7 @@ Second \"item\" text"</string>
   <!-- 'Subscriptions' should be translated using the same localized wording YouTube displays for the tab. -->
   <!-- layout.hide.signintotvpopup.disableSignInToTVPopupPatch -->
   <!-- layout.hide.time.hideTimestampPatch -->
+  <!-- layout.liquidglass.liquidGlassPatch -->
   <!-- layout.livechat.liveChatTranslatePatch -->
   <!-- layout.livering.openChannelOfLiveAvatarPatch -->
   <!-- layout.miniplayer.miniplayerPatch -->
@@ -247,6 +250,7 @@ Second \"item\" text"</string>
   <!-- layout.shortsincognito.enableShortsIncognitoScrollingPatch -->
   <!-- layout.shortsnoresume.disableShortsResumingOnStartupPatch -->
   <!-- layout.shortsplayer.openShortsInRegularPlayerPatch -->
+  <!-- layout.shortsseekbar.shortsSeekbarPositionPatch -->
   <!-- layout.snackbar.snackbarPatch -->
   <string name="morphe_custom_snackbar_color_dark_title">ડાર્ક થીમ પૃષ્ઠભૂમિ રંગ</string>
   <string name="morphe_custom_snackbar_color_light_title">લાઇટ થીમ બેકગ્રાઉન્ડ રંગ</string>
@@ -254,6 +258,7 @@ Second \"item\" text"</string>
   <!-- layout.statusbar.hideStatusBarPatch -->
   <!-- layout.theme.themePatch -->
   <!-- layout.thumbnails.bypassImageRegionRestrictionsPatch -->
+  <!-- layout.thumbnails.uncensorThumbnailsPatch -->
   <!-- layout.widesearchbar.wideSearchBarPatch -->
   <!-- misc.aislist.aiSListPatch -->
   <!-- misc.backgroundplayback.backgroundPlaybackPatch -->
@@ -266,6 +271,7 @@ Second \"item\" text"</string>
   <!-- misc.links.bypassLinkRedirectsPatch -->
   <!-- misc.links.openLinksExternallyPatch -->
   <!-- misc.links.openSharedLinksPatch -->
+  <!-- misc.litho.filter.lithoThreadLimitPatch -->
   <!-- misc.litho.rendernext.forceRenderNextPatch -->
   <!-- misc.playercontrols.legacyPlayerControlsPatch -->
   <!-- misc.privacy.disablePostHistoryPatch -->
@@ -283,6 +289,7 @@ Second \"item\" text"</string>
   <!-- Channel whitelist dialog, shared by ad.hideAdsPatch and layout.sponsorblock.sponsorBlockPatch -->
   <!-- video.buffer.playbackBufferPatch -->
   <!-- video.codecs.disableVideoCodecsPatch -->
+  <string name="morphe_hdr_video_entry_default">ડિફૉલ્ટ</string>
   <!-- 'Spoof video streams' should be the same translation used for 'morphe_spoof_video_streams_screen_title'. -->
   <!-- video.delay.videoDelayPatch -->
   <!-- video.livestream.rememberLiveStreamPositionPatch -->
@@ -296,8 +303,11 @@ Second \"item\" text"</string>
   <!-- video.speed.remember.rememberPlaybackSpeedPatch -->
   <!-- video.speed.replay.replaySlowerPatch -->
   <!-- video.speed.shorts.shortsPlaybackSpeedFlyoutPatch -->
+  <!-- video.speed.shorts.shortsSpeedLockPatch -->
   <!-- video.voiceovertranslation.voiceOverTranslationPatch -->
   <!-- %s is dollar cost, e.g., $0.10 per 100 hours -->
+  <!-- Translation provider while a Yandex voice is selected. The placeholder is the provider used until the voice is ready, such as Google Translate. -->
+  <!-- Which part of a file is being sent, such as "Part 1 of 3". -->
   <!-- Shared YouTube strings -->
   <string name="morphe_search">શોધો</string>
   <!-- 'Watch later' should be translated using the same localized wording YouTube displays for the playlist. -->

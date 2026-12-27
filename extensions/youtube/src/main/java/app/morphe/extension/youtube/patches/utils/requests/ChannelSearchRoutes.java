@@ -127,8 +127,27 @@ public final class ChannelSearchRoutes {
                     ".videoPrimaryInfoRenderer.viewCount.videoViewCountRenderer.isLive"
     ).compile();
 
-    private static final String SEARCH_RESULT_VIDEO_FIELD =
-            "contents.sectionListRenderer.contents.itemSectionRenderer.contents.videoWithContextRenderer";
+    /**
+     * The title, the channel, the length and the planned start of an upcoming live stream or Premiere.
+     */
+    public static final Route.CompiledRoute GET_UPCOMING_STREAM = new Route(
+            Route.Method.POST,
+            "player" +
+                    "?prettyPrint=false" +
+                    "&fields=playabilityStatus.liveStreamability.liveStreamabilityRenderer.offlineSlate" +
+                    ".liveStreamOfflineSlateRenderer.scheduledStartTime" +
+                    ",microformat.playerMicroformatRenderer.liveBroadcastDetails.startTimestamp" +
+                    ",videoDetails.title,videoDetails.author,videoDetails.lengthSeconds"
+    ).compile();
+
+    private static final String SEARCH_RESULT_FIELD =
+            "contents.sectionListRenderer.contents.itemSectionRenderer.contents";
+    private static final String SEARCH_RESULT_VIDEO_FIELD = SEARCH_RESULT_FIELD + ".videoWithContextRenderer";
+    /**
+     * The Shorts are in the shelves of the search results.
+     */
+    private static final String SEARCH_RESULT_SHORT_FIELD =
+            SEARCH_RESULT_FIELD + ".gridShelfViewModel.contents.shortsLockupViewModel";
 
     /**
      * The search results of a video id or of a title, which include the video with its title as shown
@@ -141,7 +160,9 @@ public final class ChannelSearchRoutes {
             "search" +
                     "?prettyPrint=false" +
                     "&fields=" + SEARCH_RESULT_VIDEO_FIELD + ".videoId" +
-                    "," + SEARCH_RESULT_VIDEO_FIELD + ".headline.runs"
+                    "," + SEARCH_RESULT_VIDEO_FIELD + ".headline.runs" +
+                    "," + SEARCH_RESULT_SHORT_FIELD + ".onTap.innertubeCommand.reelWatchEndpoint.videoId" +
+                    "," + SEARCH_RESULT_SHORT_FIELD + ".overlayMetadata.primaryText.content"
     ).compile();
 
     private ChannelSearchRoutes() {

@@ -17,11 +17,14 @@ import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.getReference
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
+import app.morphe.patcher.util.registersUsed
 import app.morphe.patches.shared.misc.litho.context.EXTENSION_CONTEXT_INTERFACE
 import app.morphe.patches.shared.misc.litho.hosts.lithoHostsPatch
+import app.morphe.patches.shared.misc.proto.ParsedMessageEncodeFingerprint
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
 import app.morphe.patches.youtube.misc.playservice.is_20_51_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_13_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_17_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_23_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_28_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_32_or_greater
@@ -68,6 +71,12 @@ private const val EXTENSION_PAINT_UNIT_LAYER_INTERFACE =
 
 private const val EXTENSION_NODE_TREE_PROCESSOR_INTERFACE =
     $$"Lapp/morphe/extension/shared/patches/RenderNextElementsPatch$NodeTreeProcessorInterface;"
+
+private const val EXTENSION_ROOT_VIEW_INTERFACE =
+    $$"Lapp/morphe/extension/shared/patches/RenderNextElementsPatch$RootViewInterface;"
+
+private const val EXTENSION_PARSED_MESSAGE_INTERFACE =
+    $$"Lapp/morphe/extension/shared/patches/RenderNextElementsPatch$ParsedMessageInterface;"
 
 private const val EXTENSION_TEXT_PAINT_UNIT_INTERFACE =
     $$"Lapp/morphe/extension/shared/patches/RenderNextElementsPatch$TextPaintUnitInterface;"
@@ -387,14 +396,49 @@ val renderNextHookPatch = patch(
         if (is_21_13_or_greater) {
             // The lists pass the element with the width of the list, and 21.28+ also without it.
             // 21.17 - 21.26 have two methods that pass the element with the width.
+            val setElementMethod = if (is_21_28_or_greater) NodeTreeProcessorSetElementFingerprint.methodOrNull else null
             val setElementMethods = NodeTreeProcessorSetMeasuredElementFingerprint.matchAll().map { it.method } +
-                    if (is_21_28_or_greater) listOf(NodeTreeProcessorSetElementFingerprint.method) else emptyList()
+                    listOfNotNull(setElementMethod)
             setElementMethods.forEach {
                 it.addInstruction(
                     0,
                     "invoke-static/range { p0 .. p1 }, " +
                             "$EXTENSION_CLASS->setProcessorElement(Ljava/lang/Object;[B)V"
                 )
+            }
+
+            // Whether the method without the width is inlined differs by build, and not by version.
+            if (is_21_28_or_greater && setElementMethod == null) {
+                NodeTreeProcessorInlinedSetElementFingerprint.let {
+                    val elementRegister = it.instructionMatches[1].instruction.registersUsed[1]
+                    val castMatch = it.instructionMatches.last()
+                    val processorRegister = castMatch.getInstruction<OneRegisterInstruction>().registerA
+
+                    it.method.addInstruction(
+                        castMatch.index + 1,
+                        "invoke-static { v$processorRegister, v$elementRegister }, " +
+                                "$EXTENSION_CLASS->setProcessorElement(Ljava/lang/Object;[B)V"
+                    )
+                }
+            }
+
+            // 21.17+ passes the items of some lists already parsed, such as the items of a horizontal shelf.
+            if (is_21_17_or_greater) {
+                ParsedMessageEncodeFingerprint.let {
+                    it.classDef.addPatchInterface(
+                        EXTENSION_PARSED_MESSAGE_INTERFACE,
+                        "patch_encode",
+                        it.method
+                    )
+                }
+
+                NodeTreeProcessorSetParsedElementFingerprint.matchAll().forEach {
+                    it.method.addInstruction(
+                        0,
+                        "invoke-static/range { p0 .. p1 }, " +
+                                "$EXTENSION_CLASS->setProcessorParsedElement(Ljava/lang/Object;Ljava/lang/Object;)V"
+                    )
+                }
             }
 
             NodeTreeProcessorRelayoutNodeFingerprint.let {
@@ -409,11 +453,52 @@ val renderNextHookPatch = patch(
                 )
             }
 
-            NodeTreeProcessorAttachFingerprint.method.addInstruction(
-                0,
-                "invoke-static/range { p0 .. p1 }, " +
-                        "$EXTENSION_CLASS->setProcessorRootView(Ljava/lang/Object;Landroid/view/View;)V"
-            )
+            // An element can be measured too high after one of its texts is measured again.
+            RootViewOnMeasureFingerprint.let {
+                it.classDef.addPatchInterface(
+                    EXTENSION_ROOT_VIEW_INTERFACE,
+                    "patch_setMeasuredSize",
+                    """
+                        invoke-virtual { p0, p1, p2 }, ${it.classDef.type}->setMeasuredDimension(II)V
+                        return-void
+                    """
+                )
+                it.method.apply {
+                    findInstructionIndicesReversedOrThrow(Opcode.RETURN_VOID).forEach { index ->
+                        addInstructionsAtControlFlowLabel(
+                            index,
+                            "invoke-static/range { p0 .. p0 }, " +
+                                    "$EXTENSION_CLASS->onRootViewMeasured(Landroid/view/View;)V"
+                        )
+                    }
+                }
+            }
+
+            NodeTreeProcessorAttachFingerprint.let {
+                // The animation of the size of an element can stop if the element is detached from its root view meanwhile.
+                it.classDef.addPatchInterface(
+                    EXTENSION_NODE_TREE_PROCESSOR_INTERFACE,
+                    "patch_resumeAnimation",
+                    """
+                        iget-object v0, p0, ${it.instructionMatches[0].fieldReference}
+                        iget-wide v1, p0, ${it.instructionMatches[1].fieldReference}
+                        invoke-virtual { v0, v1, v2 }, $ELEMENTS_RUNTIME_CLASS->scheduleAnimation(J)V
+                        return-void
+                    """
+                )
+                it.method.apply {
+                    addInstruction(
+                        it.instructionMatches.last().index + 1,
+                        "invoke-static/range { p0 .. p0 }, " +
+                                "$EXTENSION_CLASS->onProcessorAttached(Ljava/lang/Object;)V"
+                    )
+                    addInstruction(
+                        0,
+                        "invoke-static/range { p0 .. p1 }, " +
+                                "$EXTENSION_CLASS->setProcessorRootView(Ljava/lang/Object;Landroid/view/View;)V"
+                    )
+                }
+            }
 
             // RenderNext lays out the texts of an element from the native code of its processor,
             // so the processor that runs on a thread tells which element a text is of.

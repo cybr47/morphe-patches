@@ -404,8 +404,8 @@ Second \"item\" text"</string>
   <string name="morphe_hide_feed_post_subreddit_icon_summary">Folaíonn sé deilbhín an subreddit i gceanntásc na bpostálacha sna fothaí</string>
   <string name="morphe_hide_feed_post_mod_badge_title">Folaigh suaitheantais mhodhnóra i bhfothaí</string>
   <string name="morphe_hide_feed_post_mod_badge_summary">Folaíonn sé suaitheantais mhodhnóra agus riarthóra i gceanntásc na bpostálacha sna fothaí</string>
-  <string name="morphe_hide_feed_post_menu_button_title">Cuir cnaipí menu i bhfothaí i bhfolach</string>
-  <string name="morphe_hide_feed_post_menu_button_summary">Cuireann sé cnaipe menu (trí phuinte) postála i bhfothaí i bhfolach. Taispeánann postanna oscailte fós a gcnaip menu féin</string>
+  <string name="morphe_hide_feed_post_menu_button_title">Folaigh cnaipí roghchláir i bhfothaí</string>
+  <string name="morphe_hide_feed_post_menu_button_summary">Folaíonn sé cnaipe an roghchláir (trí phonc) ar phoist sna fothaí. Beidh cnaipe an roghchláir le feiceáil i gcónaí ar phoist atá oscailte</string>
   <string name="morphe_hide_feed_post_header_title">Folaigh ceanntásc an phoist i bhfothaí subreddit</string>
   <string name="morphe_hide_feed_post_header_summary">Folaíonn sé an ceanntásc iomlán, an cnaipe roghchláir san áireamh, de phoist a thaispeánann an t-údar, amhail i bhfothaí subreddit</string>
   <!-- layout.postbuttons.hidePostButtonsPatch -->
@@ -460,7 +460,7 @@ Second \"item\" text"</string>
   <string name="morphe_disable_screenshot_popup_title">Díchumasaigh seat scáileán preab aníos</string>
   <string name="morphe_disable_screenshot_popup_summary">Díchumasaíonn sé an preab aníos a thaispeántar agus seat scáileán á thógáil</string>
   <!-- layout.search.hideSearchBarLogoPatch -->
-  <string name="morphe_hide_search_bar_logo_title">Folaigh lógó an bhara cuardaigh</string>
+  <string name="morphe_hide_search_bar_logo_title">Folaigh lógó an bharra cuardaigh</string>
   <string name="morphe_hide_search_bar_logo_summary">Folaíonn sé lógó Reddit sa bharra cuardaigh</string>
   <!-- layout.sidebar.customFeedsSidebarRowPatch -->
   <string name="morphe_custom_feeds_sidebar_row_title">Taispeáin Fothaí Saincheaptha mar shraith ar leith</string>
@@ -712,6 +712,20 @@ Ní féidir é seo a mhúchadh san aip. Ní féidir é a chur ar ceal ach trí s
   <string name="morphe_app_icon_choose_title">Roghnaigh deilbhín an aip</string>
   <string name="morphe_app_icon_default">Réamhshocrú</string>
   <string name="morphe_app_icon_unknown">Anaithnid</string>
+  <!-- misc.autocaptions.autoCaptionsPatch -->
+  <string name="morphe_auto_captions_title">Fotheidil uathoibríocha</string>
+  <string name="morphe_auto_captions_summary">Taispeánann sé fotheidil thar fhíseanna nach bhfuil aon cheann acu. Déanann do ghuthán iad, mar sin ní sheoltar an fuaim áit ar bith. Teastaíonn Android 13 nó níos nuaí. Iarrann Reddit cead micreafóin, ach ní úsáidtear ach fuaim an fhíseáin</string>
+  <string name="morphe_auto_captions_ai_hint">Fotheidil le haghaidh físeán, caint go téacs, breathnú gan fuaim, lagéisteacht</string>
+  <string name="morphe_auto_captions_engine_title">Inneall fotheidil</string>
+  <string name="morphe_auto_captions_engine_entry_android">Android</string>
+  <string name="morphe_auto_captions_engine_entry_gemini_nano">Gemini Nano</string>
+  <string name="morphe_auto_captions_button_title">Cnaipe CC ar fhíseáin</string>
+  <string name="morphe_auto_captions_button_summary">Tapáil CC ar fhíseán chun fotheidil a cheilt nó a thaispeáint</string>
+  <string name="morphe_auto_captions_button_show">Taispeáin fotheidil</string>
+  <string name="morphe_auto_captions_button_hide">Cuir fotheidil i bhfolach</string>
+  <string name="morphe_auto_captions_downloading">Ag íoslódáil mhúnla na bhfotheideal…</string>
+  <string name="morphe_auto_captions_nano_unavailable">Níl Gemini Nano ar fáil ar an bhfón seo. Ag úsáid Android</string>
+  <string name="morphe_auto_captions_unavailable">Níl fotheidil ar fáil ar an bhfón seo</string>
   <!-- misc.autorefresh.disableHomeFeedAutoRefreshPatch -->
   <string name="morphe_disable_home_feed_auto_refresh_title">Díchumasaigh athnuachan uathoibríoch ar an bhfotha baile</string>
   <string name="morphe_disable_home_feed_auto_refresh_summary">Nuair a fhilltear ar an aip tar éis tamaill, ní dhéantar an fotha baile a athlódáil ná a bhogadh go dtí an barr a thuilleadh. Oibríonn an gníomh tarraingthe chun athnuachan a dhéanamh i gcónaí.</string>

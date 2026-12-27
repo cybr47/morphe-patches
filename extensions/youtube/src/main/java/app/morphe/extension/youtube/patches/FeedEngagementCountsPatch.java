@@ -30,6 +30,7 @@ import androidx.annotation.Nullable;
 import java.lang.ref.WeakReference;
 import java.text.NumberFormat;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -61,8 +62,9 @@ import app.morphe.extension.youtube.settings.Settings;
 public final class FeedEngagementCountsPatch {
 
     private static final boolean RYD_ENABLED = Settings.RYD_ENABLED.get();
-    private static final boolean LIKE_COUNT = RYD_ENABLED && Settings.RYD_FEED_LIKE_COUNT.get();
-    private static final boolean LIKE_RATIO = RYD_ENABLED && Settings.RYD_FEED_LIKE_RATIO.get();
+    private static final FeedLikes FEED_LIKES = RYD_ENABLED ? Settings.RYD_FEED_LIKES.get() : FeedLikes.OFF;
+    private static final boolean LIKE_COUNT = FEED_LIKES == FeedLikes.COUNT || FEED_LIKES == FeedLikes.BOTH;
+    private static final boolean LIKE_RATIO = FEED_LIKES == FeedLikes.PERCENTAGE || FEED_LIKES == FeedLikes.BOTH;
     public static final boolean ENABLED = LIKE_COUNT || LIKE_RATIO;
     /**
      * If the counts are shown in one row at the bottom of the thumbnail, right after the view count badge,
@@ -83,6 +85,16 @@ public final class FeedEngagementCountsPatch {
     public static boolean isAtTopLeft(View view) {
         return ENABLED && !NEXT_TO_VIEW_COUNT && !MIDDLE_RIGHT
                 && !FeedViewCountPatch.isRtl(view);
+    }
+
+    /**
+     * What is shown on the thumbnails.
+     */
+    public enum FeedLikes {
+        OFF,
+        COUNT,
+        PERCENTAGE,
+        BOTH
     }
 
     /**
@@ -195,21 +207,23 @@ public final class FeedEngagementCountsPatch {
     private static final Handler handler = new Handler(Looper.getMainLooper());
 
     /**
-     * Hosts that show the counts of a video: the hosts of the cards, or the thumbnails of the videos
+     * {@link FeedViewCountPatch.ThumbnailFrame#column()} -> hosts that show the counts of a video: the hosts of the cards, or the thumbnails of the videos
      * that are not drawn by Litho. Used only on the main thread.
      */
-    private static final Map<View, CountsBadge> badges = new WeakHashMap<>();
+    private static final Map<Integer, Map<View, CountsBadge>> columnBadges = new HashMap<>();
 
     /**
      * Fetches again at once the counts that failed to fetch while the device was offline,
      * instead of after the retry delay.
      */
     private static final Runnable RETRY_FAILED_FETCHES = () -> {
-        for (CountsBadge badge : badges.values().toArray(new CountsBadge[0])) {
-            Runnable retry = badge.failedFetchRetry;
-            if (retry != null) {
-                handler.removeCallbacks(retry);
-                retry.run();
+        for (Map<View, CountsBadge> badges : columnBadges.values()) {
+            for (CountsBadge badge : badges.values().toArray(new CountsBadge[0])) {
+                Runnable retry = badge.failedFetchRetry;
+                if (retry != null) {
+                    handler.removeCallbacks(retry);
+                    retry.run();
+                }
             }
         }
     };
@@ -224,6 +238,10 @@ public final class FeedEngagementCountsPatch {
     private static NumberFormat percentFormat;
 
     private FeedEngagementCountsPatch() {
+    }
+
+    private static Map<View, CountsBadge> getBadges(int column) {
+        return columnBadges.computeIfAbsent(column, key -> new WeakHashMap<>());
     }
 
     @Nullable
@@ -275,6 +293,8 @@ public final class FeedEngagementCountsPatch {
                 && (FeedVideoCardsPatch.isInDialog(componentHost) || FeedVideoCardsPatch.isLiveVideo(videoId))) {
             videoId = null;
         }
+        final int column = frame == null ? 0 : frame.column();
+        Map<View, CountsBadge> badges = getBadges(column);
         CountsBadge badge = badges.get(host);
         if (videoId == null) {
             if (badge == null) {
@@ -283,7 +303,7 @@ public final class FeedEngagementCountsPatch {
             // While the card is laid out again, its video can be not found for a moment.
             // The card still shows the same video if it was not detached, and the badge is
             // kept until the card is checked again, so it does not blink.
-            if (badge.confirmed && badge.hasContent() && host instanceof ViewGroup componentHost
+            if (column == 0 && badge.confirmed && badge.hasContent() && host instanceof ViewGroup componentHost
                     && ElementHostsPatch.isElementHost(componentHost)
                     && FeedVideoCardsPatch.isRetryPending(componentHost)) {
                 return;
@@ -303,13 +323,15 @@ public final class FeedEngagementCountsPatch {
     /**
      * Called by {@link FeedViewCountPatch} on the main thread after the view count badge of a card
      * is placed or removed, so the counts shown next to it are placed again.
+     *
+     * @param column See {@link FeedViewCountPatch.ThumbnailFrame#column()}.
      */
-    public static void onViewCountBadgeChanged(View host) {
+    public static void onViewCountBadgeChanged(View host, int column) {
         if (!NEXT_TO_VIEW_COUNT) {
             return;
         }
         try {
-            CountsBadge badge = badges.get(host);
+            CountsBadge badge = getBadges(column).get(host);
             if (badge != null && badge.videoId != null) {
                 badge.place(host);
             }
@@ -439,6 +461,10 @@ public final class FeedEngagementCountsPatch {
             return Math.round(dp * density);
         }
 
+        private int getColumn() {
+            return frame == null ? 0 : frame.column();
+        }
+
         void bind(View host, String newVideoId) {
             confirmed = true;
             if (!newVideoId.equals(videoId)) {
@@ -533,7 +559,7 @@ public final class FeedEngagementCountsPatch {
                                    @Nullable RYDVoteData data, boolean completed) {
             try {
                 // The card may show another video now.
-                if (!fetchVideoId.equals(videoId) || badges.get(host) != this) {
+                if (!fetchVideoId.equals(videoId) || getBadges(getColumn()).get(host) != this) {
                     return;
                 }
                 fetching = false;
@@ -817,7 +843,7 @@ public final class FeedEngagementCountsPatch {
             final boolean rtl = FeedViewCountPatch.isRtl(host);
             final int thumbnailLeft = thumbnail != null ? thumbnail.left : 0;
             final int thumbnailRight = thumbnail != null ? thumbnail.right : host.getWidth();
-            Rect viewCount = FeedViewCountPatch.getBadgeBounds(host);
+            Rect viewCount = FeedViewCountPatch.getBadgeBounds(host, frame.column());
             if (viewCount == null && FeedViewCountPatch.isViewCountPending(host)) {
                 // The view count is shown once the texts below the title are shown, so the row waits for it,
                 // instead of being shown alone and then moving next to it.
@@ -851,7 +877,8 @@ public final class FeedEngagementCountsPatch {
             }
             // The same space from the edge of the thumbnail as the view count badge.
             final int margin = duration != null
-                    ? Math.max(0, rtl ? duration.left - thumbnailLeft : thumbnailRight - duration.right)
+                    ? FeedViewCountPatch.getBadgeMargin(host, duration, thumbnail != null
+                    ? thumbnail : new Rect(0, 0, host.getWidth(), host.getHeight()))
                     + px(FeedViewCountPatch.EXTRA_MARGIN_DP)
                     : px(ROW_FALLBACK_MARGIN_DP);
             final float textSize = FeedViewCountPatch.getBadgeTextSize(host, height);
@@ -978,7 +1005,7 @@ public final class FeedEngagementCountsPatch {
         private void setJoined(View host, boolean joined) {
             if (this.joined != joined) {
                 this.joined = joined;
-                FeedViewCountPatch.setBadgeJoined(host, joined);
+                FeedViewCountPatch.setBadgeJoined(host, getColumn(), joined);
             }
         }
 
@@ -1173,6 +1200,9 @@ public final class FeedEngagementCountsPatch {
         private void drawBackground(Canvas canvas) {
             View host = hostRef.get();
             if (host == null || !glass.draw(canvas, host, rect, radii, 0, 0, 255)) {
+                if (row) {
+                    GlassThumbnailBadgesPatch.roundWithoutGlass(radii, rect.height());
+                }
                 backgroundPath.reset();
                 backgroundPath.addRoundRect(rect, radii, Path.Direction.CW);
                 canvas.drawPath(backgroundPath, backgroundPaint);

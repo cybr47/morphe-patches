@@ -2,6 +2,7 @@
  * Copyright 2026 Morphe.
  * https://github.com/MorpheApp/morphe-patches
  * https://github.com/MorpheApp/morphe-patches/pull/6375
+ * https://github.com/MorpheApp/morphe-patches/pull/7091
  *
  * Original hard forked code:
  * https://github.com/ReVanced/revanced-patches/commit/724e6d61b2ecd868c1a9a37d465a688e83a74799
@@ -38,7 +39,6 @@ import com.google.protobuf.InvalidProtocolBufferException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import app.morphe.extension.shared.Logger;
@@ -54,7 +54,9 @@ import app.morphe.extension.shared.patches.components.ContextInterface;
 import app.morphe.extension.shared.patches.components.Filter;
 import app.morphe.extension.shared.patches.components.FilterGroup.FilterGroupResult;
 import app.morphe.extension.shared.patches.components.LithoFilterPatch;
+import app.morphe.extension.shared.patches.components.RenderNextFilterPatch;
 import app.morphe.extension.shared.patches.components.StringFilterGroup;
+import app.morphe.extension.shared.utils.StringLists;
 import app.morphe.extension.youtube.innertube.ElementTexts;
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.Element;
 import app.morphe.extension.youtube.innertube.FeedCardLayoutOuterClass.ElementModel;
@@ -74,6 +76,18 @@ import app.morphe.extension.youtube.shared.PlayerType;
 @SuppressWarnings("unused")
 public final class LayoutComponentsFilter extends Filter {
 
+    public enum SubscribedChannelsBar {
+        SHOW,
+        HIDE_NAMES,
+        HIDE
+    }
+
+    public enum PostLikeDislikeButtons {
+        SHOW,
+        HIDE_DISLIKE,
+        HIDE
+    }
+
     public enum ExpandableCardStyle {
         SHOW_ALL,
         HIDE_SUMMARY_ONLY,
@@ -86,6 +100,16 @@ public final class LayoutComponentsFilter extends Filter {
     public interface FlyoutMenuItem {
         @Nullable
         CharSequence patch_getFlyoutMenuItemTitle();
+    }
+
+    /**
+     * Item of a toolbar, which is a button of the toolbar or an item of its overflow menu.
+     */
+    public interface ToolbarMenuItem {
+        /**
+         * @return The last value of {@link MenuItem#setShowAsAction(int)}.
+         */
+        int patch_getShowAsAction();
     }
 
     /**
@@ -121,6 +145,10 @@ public final class LayoutComponentsFilter extends Filter {
      */
     private static final int BADGE_VIEW_MODEL_FIELD = 1147;
     private static final int[] BADGE_VIEW_MODEL_PATH = {194476615, 7, BADGE_VIEW_MODEL_FIELD};
+    /**
+     * Badge view model anywhere in an element of a single video.
+     */
+    private static final int[] ANY_BADGE_PATH = {BADGE_VIEW_MODEL_FIELD};
     private static final int BADGE_ICON_FIELD = 7;
     /**
      * Logging data of a badge, and its visual element type.
@@ -152,6 +180,8 @@ public final class LayoutComponentsFilter extends Filter {
      * Browse id of the community page of a channel, which shows only community posts.
      */
     private static final String COMMUNITY_PAGE_BROWSE_ID = "FEcommunity_page";
+
+    private static final String COMMUNITY_POSTS_SHELF_IDENTIFIER = "post_shelf_slim.e";
 
     public static final int CONTAINER_ID = ResourceUtils.getIdentifier(
             ResourceType.ID, "time_bar_chapter_title_container");
@@ -223,6 +253,7 @@ public final class LayoutComponentsFilter extends Filter {
      * Playlist whose videos are the lessons of a course.
      */
     private static final int LOCKUP_CONTENT_TYPE_COURSE = 21;
+    private static final int LOCKUP_CONTENT_TYPE_POST = 26;
 
     /**
      * Part of the name of the mix icon on the thumbnail of a card, such as "yt_outline_experimental_mix_black_24".
@@ -242,6 +273,11 @@ public final class LayoutComponentsFilter extends Filter {
      * Template of the cards of a newer layout, which have no url of the mix.
      */
     private static final String LOCKUP_TEMPLATE = "lockup.e";
+
+    /**
+     * Template of the videos of playlists, channels and the watch history.
+     */
+    private static final String GRID_VIDEO_TEMPLATE = "grid_video_wrapper.e";
 
     /**
      * Icon of the 'Members only' badge of the videos of channel memberships.
@@ -420,9 +456,9 @@ public final class LayoutComponentsFilter extends Filter {
     private static final List<String> flyoutMenuFilterStrings = Utils.getFilterStrings(Settings.HIDE_FEED_FLYOUT_MENU_FILTER_STRINGS);
 
     /**
-     * Ids of the items the toolbar menu being built has no title for yet. Only used on the main thread.
+     * Ids of the items added to the toolbar menu being built. Only used on the main thread.
      */
-    private static final List<Integer> untitledMenuItemIds = new ArrayList<>();
+    private static final List<Integer> toolbarMenuItemIds = new ArrayList<>();
 
     private static final DiscoveredNames flyoutMenuNames = new DiscoveredNames(Settings.HIDE_FEED_FLYOUT_MENU_FILTER_STRINGS_DISCOVERED);
 
@@ -460,6 +496,16 @@ public final class LayoutComponentsFilter extends Filter {
     private static final ByteArrayFilterGroup pageHeaderBuffer = new ByteArrayFilterGroup(
             null,
             "page_header.e"
+    );
+
+    /**
+     * Protobuf key of the AttributionViewModel extension (522729680), the links preview of a page header.
+     * Only the headers with links have it. The urls of the links are not used to find the links,
+     * as the links to YouTube itself have no redirect url.
+     */
+    private static final ByteArrayFilterGroup pageHeaderLinksPreviewBuffer = new ByteArrayFilterGroup(
+            null,
+            new byte[]{(byte) 0x82, (byte) 0x8D, (byte) 0x87, (byte) 0xCA, 0x0F}
     );
 
     private static final ByteArrayFilterGroup subscriptionsSectionHeaderBuffer = new ByteArrayFilterGroup(
@@ -555,6 +601,7 @@ public final class LayoutComponentsFilter extends Filter {
 
     private final StringFilterGroup channelFilterBar;
     private final StringFilterGroup channelHandle;
+    private final StringFilterGroup channelPageHeader;
     private final StringFilterGroup channelProfileSubscribeButton;
     private final ByteArrayFilterGroup channelProfileSubscribeButtonBuffer;
     private final ByteArrayFilterGroup buttonComponentBuffer;
@@ -589,6 +636,9 @@ public final class LayoutComponentsFilter extends Filter {
     private final StringFilterGroup searchFriction;
     private final StringFilterGroup shortsLabels;
     private final StringFilterGroup singleItemInformationPanel;
+    private final StringFilterGroup postDislikeButton;
+    private final StringFilterGroup postsShelf;
+    private final StringFilterGroup subscribedChannelsBar;
     private final StringFilterGroup subscribedChannelsBarName;
     private final StringFilterGroup surveys;
     private final StringFilterGroup thumbnailOverlayBadge;
@@ -782,6 +832,11 @@ public final class LayoutComponentsFilter extends Filter {
                 "attribution.e"
         );
 
+        channelPageHeader = new StringFilterGroup(
+                Settings.HIDE_LINKS_PREVIEW,
+                "page_header.e"
+        );
+
         var channelMembersShelf = new StringFilterGroup(
                 Settings.HIDE_MEMBERS_SHELF,
                 "member_recognition_shelf"
@@ -822,7 +877,7 @@ public final class LayoutComponentsFilter extends Filter {
                 "poll_post_root.e",
                 "post_base_wrapper", // may be obsolete and no longer needed.
                 "post_base_wrapper_slim.e",
-                "post_shelf_slim.e",
+                COMMUNITY_POSTS_SHELF_IDENTIFIER,
                 "shared_post_responsive_root.e",
                 "shared_post_root.e",
                 "text_post_responsive_root.e",
@@ -961,12 +1016,12 @@ public final class LayoutComponentsFilter extends Filter {
         );
 
         // The like and dislike buttons share their data, so the dislike button alone is hidden by its component.
-        var postDislikeButton = new StringFilterGroup(
-                Settings.HIDE_POST_DISLIKE_BUTTON,
+        postDislikeButton = new StringFilterGroup(
+                null,
                 "post_dislike_button.e"
         );
 
-        var postsShelf = new StringFilterGroup(
+        postsShelf = new StringFilterGroup(
                 Settings.HIDE_POSTS_SHELF,
                 "post_shelf"
         );
@@ -987,14 +1042,14 @@ public final class LayoutComponentsFilter extends Filter {
                 "single_item_information_panel"
         );
 
-        var subscribedChannelsBar = new StringFilterGroup(
-                Settings.HIDE_SUBSCRIBED_CHANNELS_BAR,
+        subscribedChannelsBar = new StringFilterGroup(
+                null,
                 "subscriptions_channel_bar"
         );
 
         // The name under each channel avatar of the bar is the only text of the channel.
         subscribedChannelsBarName = new StringFilterGroup(
-                Settings.HIDE_SUBSCRIBED_CHANNELS_BAR_NAMES,
+                null,
                 "subscriptions_channel_bar_channel.e"
         );
 
@@ -1064,10 +1119,12 @@ public final class LayoutComponentsFilter extends Filter {
                 MEMBERS_ONLY_BADGE_ICON
         );
 
-        // Labels such as 'Auto-dubbed' or 'Hyped' in the metadata of the feed cards of a newer A/B test.
+        // Labels such as 'Auto-dubbed' or 'Hyped' in the metadata of the feed cards of a newer A/B test,
+        // and in the metadata of the videos of playlists, channels, the watch history and the 'You' tab.
         videoMetadataLabels = new StringFilterGroup(
                 Settings.HIDE_VIDEO_LABELS,
-                "content_metadata.e"
+                "content_metadata.e",
+                "metadata_content.e"
         );
 
         videoRecommendationLabels = new StringFilterGroup(
@@ -1109,6 +1166,7 @@ public final class LayoutComponentsFilter extends Filter {
                 channelHandle,
                 channelLinksPreview,
                 channelMembersShelf,
+                channelPageHeader,
                 channelProfileSubscribeButton,
                 channelWatermark,
                 chipBar,
@@ -1175,14 +1233,45 @@ public final class LayoutComponentsFilter extends Filter {
         if (isCommunityPostPage()) {
             return false;
         }
-        if (contextInterface.isHomeFeedOrRelatedVideo()) {
-            return Settings.HIDE_COMMUNITY_POSTS_HOME.get();
-        }
-        if (contextInterface.isSubscriptionOrLibrary()) {
-            return Settings.HIDE_COMMUNITY_POSTS_SUBSCRIPTIONS.get();
+        final boolean homeFeedOrRelatedVideo = contextInterface.isHomeFeedOrRelatedVideo();
+        if (homeFeedOrRelatedVideo || contextInterface.isSubscriptionOrLibrary()) {
+            // The context is of the Home feed also in the Subscriptions tab at the top of Home,
+            // and in the Home tab of a channel, so check the page that is shown or is behind the player.
+            final WatchedVideoFilter.Screen screen = WatchedVideoFilter.getCurrentPage(contextInterface);
+            if (screen == WatchedVideoFilter.Screen.CHANNEL) {
+                return Settings.HIDE_COMMUNITY_POSTS_CHANNEL.get();
+            }
+            return homeFeedOrRelatedVideo && screen != WatchedVideoFilter.Screen.SUBSCRIPTIONS
+                    ? Settings.HIDE_COMMUNITY_POSTS_HOME.get()
+                    : Settings.HIDE_COMMUNITY_POSTS_SUBSCRIPTIONS.get();
         }
 
-        return Settings.HIDE_COMMUNITY_POSTS_CHANNEL.get() && isChannelPage();
+        // The Home tab of a channel has a shelf of posts. The posts of the Posts tab are not in a shelf,
+        // and stay visible as the tab has nothing else to show.
+        return Settings.HIDE_COMMUNITY_POSTS_CHANNEL.get() && isChannelPage()
+                && Utils.startsWith(contextInterface.patch_getIdentifier(), COMMUNITY_POSTS_SHELF_IDENTIFIER);
+    }
+
+    /**
+     * Only some posts of the card layout have the endpoint of the posts feed or the attachment of a poll,
+     * and the others, such as the posts with images, are found by the content type of the card.
+     *
+     * @param buffer Buffer of the root of a card (lockup.e).
+     */
+    private boolean isCommunityPostCard(byte[] buffer) {
+        if (communityPostsNewBuffer.check(buffer).isFiltered()) {
+            return true;
+        }
+
+        try {
+            // The root of a card that Litho draws has the model in the elements inside it.
+            ElementTexts.ElementModel model = KeywordContentFilter.findModel(ElementTexts.Element.parseFrom(buffer));
+            return model != null && model.getYoutubeModel().getViewModel().getLockupViewModel()
+                    .getContentType() == LOCKUP_CONTENT_TYPE_POST;
+        } catch (InvalidProtocolBufferException ex) {
+            Logger.printException(() -> "isCommunityPostCard failure", ex);
+            return false;
+        }
     }
 
     /**
@@ -1369,6 +1458,15 @@ public final class LayoutComponentsFilter extends Filter {
                     && NavigationButton.getSelectedNavigationButton(contextInterface) == NavigationButton.LIBRARY;
         }
 
+        if (matchedGroup == channelPageHeader) {
+            // RenderNext only has the root, whose buffer is the whole header. The header is then
+            // drawn with Litho, and only its links are hidden there by the links preview group.
+            // A header styled with CSS would be removed instead, so it is kept with its links.
+            return RenderNextElementsPatch.isRenderNextContext(contextInterface)
+                    && pageHeaderLinksPreviewBuffer.check(buffer).isFiltered()
+                    && !RenderNextFilterPatch.isStyledWithCss(buffer);
+        }
+
         if (matchedGroup == channelProfileSubscribeButton) {
             return isChannelProfileSubscribeButtonHidden(path, buffer, asciiStrings);
         }
@@ -1383,7 +1481,8 @@ public final class LayoutComponentsFilter extends Filter {
                 return true;
             }
             return RenderNextElementsPatch.isRenderNextContext(contextInterface)
-                    && (Settings.HIDE_POST_COMMENTS_PREVIEW.get() || Settings.HIDE_POST_DISLIKE_BUTTON.get())
+                    && (Settings.HIDE_POST_COMMENTS_PREVIEW.get()
+                            || Settings.POST_LIKE_DISLIKE_BUTTONS.get() == PostLikeDislikeButtons.HIDE_DISLIKE)
                     && !isCommunityPostPage();
         }
 
@@ -1395,13 +1494,13 @@ public final class LayoutComponentsFilter extends Filter {
                         && (Settings.HIDE_COMMUNITY_POSTS_HOME.get()
                             || Settings.HIDE_COMMUNITY_POSTS_SUBSCRIPTIONS.get()
                             || Settings.HIDE_COMMUNITY_POSTS_CHANNEL.get())
-                        && communityPostsNewBuffer.check(buffer).isFiltered();
+                        && isCommunityPostCard(buffer);
             }
             // Only the root lockup holds the post endpoint, and the identifier is shared with
             // other feed items, such as videos.
             return isLockupRoot(path)
-                    && communityPostsNewBuffer.check(buffer).isFiltered()
-                    && isCommunityPostHidden(contextInterface);
+                    && isCommunityPostHidden(contextInterface)
+                    && isCommunityPostCard(buffer);
         }
 
         if (matchedGroup == communityPostsShelf) {
@@ -1530,6 +1629,18 @@ public final class LayoutComponentsFilter extends Filter {
             return !("FEmini_app_destination".equals(browseId));
         }
 
+        if (matchedGroup == postsShelf) {
+            // The setting is of the channel page and is on by default, while the posts of the home feed
+            // and of the Subscriptions tab, which can also be in a shelf, have their own settings.
+            // RenderNext only has the root. The element is then drawn with Litho, and hidden there.
+            final WatchedVideoFilter.Screen page = WatchedVideoFilter.getCurrentPage(contextInterface);
+            return RenderNextElementsPatch.isRenderNextContext(contextInterface)
+                    || (page == WatchedVideoFilter.Screen.HOME
+                            ? Settings.HIDE_COMMUNITY_POSTS_HOME.get()
+                            : page != WatchedVideoFilter.Screen.SUBSCRIPTIONS
+                                    || Settings.HIDE_COMMUNITY_POSTS_SUBSCRIPTIONS.get());
+        }
+
         // This identifier is used not only in players but also in search results: Until 2024, medical
         // information panels such as Covid-19 also used this identifier and were shown in the search
         // results. From 2025, the medical information panel is no longer shown in the search results.
@@ -1561,8 +1672,17 @@ public final class LayoutComponentsFilter extends Filter {
             return false;
         }
 
+        if (matchedGroup == postDislikeButton) {
+            return Settings.POST_LIKE_DISLIKE_BUTTONS.get() == PostLikeDislikeButtons.HIDE_DISLIKE;
+        }
+
+        if (matchedGroup == subscribedChannelsBar) {
+            return Settings.SUBSCRIBED_CHANNELS_BAR.get() == SubscribedChannelsBar.HIDE;
+        }
+
         if (matchedGroup == subscribedChannelsBarName) {
-            return Utils.endsWith(path, "|TextType|");
+            return Settings.SUBSCRIBED_CHANNELS_BAR.get() == SubscribedChannelsBar.HIDE_NAMES
+                    && Utils.endsWith(path, "|TextType|");
         }
 
         if (matchedGroup == thumbnailOverlayBadge) {
@@ -1704,19 +1824,7 @@ public final class LayoutComponentsFilter extends Filter {
         try {
             if (!Settings.HIDE_ACCOUNT_MENU.get() || menuTitleCharSequence == null) return;
             accountMenuNames.add(menuTitleCharSequence);
-            if (accountMenuFilterStrings.isEmpty()) return;
-
-            String menuTitleString = menuTitleCharSequence.toString();
-
-            boolean matches = false;
-            String menuTitleLower = menuTitleString.toLowerCase(Locale.ROOT);
-            for (String filter : accountMenuFilterStrings) {
-                if (menuTitleLower.contains(filter.toLowerCase(Locale.ROOT))) {
-                    matches = true;
-                    break;
-                }
-            }
-            if (!matches) return;
+            if (!StringLists.containsAnyIgnoreCase(menuTitleCharSequence.toString(), accountMenuFilterStrings)) return;
 
             // Not all versions have the same depth. So perform a scan
             // along all available depths, to find the right one.
@@ -2115,59 +2223,55 @@ public final class LayoutComponentsFilter extends Filter {
 
     /**
      * Injection point.
-     * <p>
-     * Hide the items of the toolbar menu, such as the overflow menu of a playlist page.
      *
-     * @param menu                  toolbar menu
-     * @param menuItemId            id of the item just added to the menu
-     * @param menuTitleCharSequence title of the item
+     * @param menuItemId id of the item just added to the toolbar menu
      */
-    public static void hideFlyoutMenu(Menu menu, int menuItemId, @Nullable CharSequence menuTitleCharSequence) {
-        if (menuTitleCharSequence == null || !Settings.HIDE_FEED_FLYOUT_MENU.get()) {
-            return;
-        }
-        if (menuTitleCharSequence.length() == 0) {
-            untitledMenuItemIds.add(menuItemId);
-            return;
-        }
-        flyoutMenuNames.add(menuTitleCharSequence);
-        if (flyoutMenuFilterStrings.isEmpty()) {
-            return;
-        }
-
-        String menuTitleString = menuTitleCharSequence.toString();
-
-        if (isFlyoutMenuFiltered(menuTitleString)) {
-            Logger.printDebug(() -> "Hiding toolbar menu item: " + menuTitleString);
-            menu.removeItem(menuItemId);
+    public static void onToolbarMenuItemAdded(int menuItemId) {
+        if (Settings.HIDE_FEED_FLYOUT_MENU.get()) {
+            toolbarMenuItemIds.add(menuItemId);
         }
     }
 
     /**
      * Injection point.
      * <p>
-     * Some items of the toolbar menu, such as the shuffle and the report items of a playlist page,
-     * are added without a title and get it once all the items are added.
+     * Hide the items of the overflow menu of a toolbar, such as the menu of a playlist page.
+     * The buttons of the toolbar are items of the same menu, but are not items of a flyout menu
+     * (<a href="https://github.com/MorpheApp/morphe-patches/issues/6965">...</a>).
+     * <p>
+     * An item is only known to be a button once all the items are added. Some items, such as the shuffle
+     * and the report items of a playlist page, also have no title before.
      *
      * @param menu toolbar menu with all its items
      */
-    public static void hideUntitledFlyoutMenuItems(Menu menu) {
-        if (untitledMenuItemIds.isEmpty()) {
+    public static void hideToolbarMenuItems(Menu menu) {
+        if (toolbarMenuItemIds.isEmpty()) {
             return;
         }
 
         try {
-            for (int menuItemId : untitledMenuItemIds) {
+            for (int menuItemId : toolbarMenuItemIds) {
                 MenuItem menuItem = menu.findItem(menuItemId);
                 // Items that still have no title only have an icon.
-                if (menuItem != null && !TextUtils.isEmpty(menuItem.getTitle())) {
-                    hideFlyoutMenu(menu, menuItemId, menuItem.getTitle());
+                if (menuItem == null || TextUtils.isEmpty(menuItem.getTitle())) {
+                    continue;
+                }
+                if (menuItem instanceof ToolbarMenuItem toolbarMenuItem && (toolbarMenuItem.patch_getShowAsAction()
+                        & (MenuItem.SHOW_AS_ACTION_ALWAYS | MenuItem.SHOW_AS_ACTION_IF_ROOM)) != 0) {
+                    continue;
+                }
+
+                String menuTitleString = menuItem.getTitle().toString();
+                flyoutMenuNames.add(menuTitleString);
+                if (!flyoutMenuFilterStrings.isEmpty() && isFlyoutMenuFiltered(menuTitleString)) {
+                    Logger.printDebug(() -> "Hiding toolbar menu item: " + menuTitleString);
+                    menu.removeItem(menuItemId);
                 }
             }
         } catch (Exception ex) {
-            Logger.printException(() -> "hideUntitledFlyoutMenuItems failure", ex);
+            Logger.printException(() -> "hideToolbarMenuItems failure", ex);
         } finally {
-            untitledMenuItemIds.clear();
+            toolbarMenuItemIds.clear();
         }
     }
 
@@ -2416,7 +2520,8 @@ public final class LayoutComponentsFilter extends Filter {
     /**
      * Injection point.
      * Removes the labels from the cards (lockup.e), from the videos of the classic layout
-     * (video_lockup_with_attachment.e), such as the search results, and from the Shorts of the Shorts shelf.
+     * (video_lockup_with_attachment.e), such as the search results, from the videos of playlists, channels
+     * and the watch history (grid_video_wrapper.e), and from the Shorts of the Shorts shelf.
      * When RenderNext draws these elements, the labels are not parts of their own that the filters can hide.
      * The same labels are hidden as when the elements are drawn with Litho.
      */
@@ -2429,7 +2534,8 @@ public final class LayoutComponentsFilter extends Filter {
             String elementText = FeedVideoCardsPatch.getElementText(bytes);
             final boolean isLockup = elementText.contains(LOCKUP_TEMPLATE)
                     || elementText.contains(VIDEO_LOCKUP_TEMPLATE);
-            if (!isLockup && !elementText.contains(SHORTS_CELL_TEMPLATE)) {
+            final boolean isGridVideo = !isLockup && elementText.contains(GRID_VIDEO_TEMPLATE);
+            if (!isLockup && !isGridVideo && !elementText.contains(SHORTS_CELL_TEMPLATE)) {
                 return bytes;
             }
 
@@ -2439,10 +2545,11 @@ public final class LayoutComponentsFilter extends Filter {
             }
 
             boolean modified = false;
-            if (isLockup) {
+            if (isLockup || isGridVideo) {
                 // Only labels with an icon, and 'Earns commission'.
                 // Other badges without an icon, such as 'Featured', are not labels.
-                for (ProtoNode badge : ProtoNode.findMessages(element, CARD_METADATA_BADGE_PATH)) {
+                for (ProtoNode badge : ProtoNode.findMessages(element,
+                        isGridVideo ? ANY_BADGE_PATH : CARD_METADATA_BADGE_PATH)) {
                     String icon = badgeIcon(badge);
                     if (!isCommissionBadge(badge) && (icon == null || isMembersOnlyBadge(icon)
                             || !Utils.startsWithAny(icon, "yt_fill_", "yt_outline_"))) {
@@ -2866,14 +2973,15 @@ public final class LayoutComponentsFilter extends Filter {
      * Injection point.
      */
     public static void hideSubscribedChannelsBar(View view) {
-        Utils.hideViewByRemovingFromParentUnderCondition(Settings.HIDE_SUBSCRIBED_CHANNELS_BAR, view);
+        Utils.hideViewByRemovingFromParentUnderCondition(
+                Settings.SUBSCRIBED_CHANNELS_BAR.get() == SubscribedChannelsBar.HIDE, view);
     }
 
     /**
      * Injection point.
      */
     public static int hideSubscribedChannelsBar(int original) {
-        return Settings.HIDE_SUBSCRIBED_CHANNELS_BAR.get()
+        return Settings.SUBSCRIBED_CHANNELS_BAR.get() == SubscribedChannelsBar.HIDE
                 ? 0
                 : original;
     }
@@ -3392,7 +3500,8 @@ public final class LayoutComponentsFilter extends Filter {
     public static byte[] setPostButtons(byte[] bytes) {
         try {
             final boolean enforced = Settings.POST_BUTTONS_LAYOUT.get() == PostButtonsLayout.ENFORCED;
-            final boolean hideLikeDislike = Settings.HIDE_POST_LIKE_DISLIKE_BUTTONS.get();
+            final boolean hideLikeDislike =
+                    Settings.POST_LIKE_DISLIKE_BUTTONS.get() == PostLikeDislikeButtons.HIDE;
             final boolean hideShare = Settings.HIDE_POST_SHARE_BUTTON.get();
             final boolean hideComment = Settings.HIDE_POST_COMMENT_BUTTON.get();
             if ((!enforced && !hideLikeDislike && !hideShare && !hideComment)
