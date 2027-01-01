@@ -1,8 +1,8 @@
 {
-  "created_at": "2026-12-31T01:50:55",
-  "description": "My patches on top of [official dev](https://github.com/MorpheApp/morphe-patches/commit/96db6bf6981f5045056852b61e86ee448b27727b). Unofficial and not signed by Morphe.",
-  "download_url": "https://github.com/cybr47/morphe-patches/releases/download/v2.9.0-dev.7.my12/patches-2.9.0-dev.7.my12.mpp",
+  "created_at": "2027-01-01T02:03:52",
+  "description": "My patches on top of [official dev](https://github.com/MorpheApp/morphe-patches/commit/41f7f747f593c6659cddb43f022b01a4005eecaa). Unofficial and not signed by Morphe.",
+  "download_url": "https://github.com/cybr47/morphe-patches/releases/download/v2.9.0-dev.8.my13/patches-2.9.0-dev.8.my13.mpp",
   "signature_download_url": "",
-  "version": "2.9.0-dev.7.my12",
-  "source": "38d3732a1977beedbe5839a0d877c6e2c0feadb4+96db6bf6981f5045056852b61e86ee448b27727b"
+  "version": "2.9.0-dev.8.my13",
+  "source": "38d3732a1977beedbe5839a0d877c6e2c0feadb4+41f7f747f593c6659cddb43f022b01a4005eecaa"
 }
